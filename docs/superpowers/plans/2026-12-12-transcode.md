@@ -6,7 +6,7 @@
 
 **Architecture:** Single Kotlin Multiplatform module (`jvm()` target only) with Compose Desktop UI. Every machine action goes through a `CommandRunner` (local `ProcessBuilder`, or system `ssh` with ControlMaster). File copies use system `rsync` (scp fallback). Jobs are a persisted state machine (stage in → encode → stage out → cleanup → review) driven by a count-based scheduler with per-machine concurrency.
 
-**Tech Stack:** Kotlin 2.2.20, Compose Multiplatform 1.9.0 (Material 3), kotlinx-coroutines 1.10.2, kotlinx-serialization-json 1.9.0, Kotest 6.0.x (latest 6.0 patch on Maven Central), Gradle 8.14.3, JDK 21, Nix flake devShell.
+**Tech Stack:** Kotlin 2.5.0, Compose Multiplatform 1.13.0 (Material 3 `1.13.0`), Compose Hot Reload 1.3.0, kotlinx-coroutines 1.11.0, kotlinx-serialization-json 1.13.0, Kotest 6.2.7, Gradle 9.9.4 (foojay resolver 1.0.0), JDK 21, Nix flake devShell. These are the latest stable releases on Maven Central / Gradle Plugin Portal as of 2026-12-12; no alpha/beta/rc.
 
 **Spec:** `docs/superpowers/specs/2026-12-12-transcode-design.md`
 
@@ -15,7 +15,7 @@
 - Package root `zip.sadan.transcode`. Sources in `composeApp/src/jvmMain/kotlin/zip/sadan/transcode/`, tests in `composeApp/src/jvmTest/kotlin/zip/sadan/transcode/`.
 - Tests are Kotest specs (`FunSpec`), run with `nix develop -c ./gradlew :composeApp:jvmTest`. Integration tests that need a real SSH host run only when env `TRANSCODE_SSH_TEST_HOST` is set (e.g. `10.0.0.97`). Otherwise they're disabled through Kotest `enabledIf`.
 - The original file is never deleted except by `ReviewActions.accept` (Task 17).
-- Every argv that runs remotely goes through `ShellQuote.join` (Task 2). No string concatenation of paths into shell commands anywhere else. The one exception is the fixed watchdog/capability script templates, which interpolate only values already passed through `ShellQuote.quote`.
+- Every argv that runs remotely goes through `ShellQuote.join` (Task 2). No string concatenation of paths into shell commands anywhere else. The one exception is the fixed encode-launch/status/capability script templates, which interpolate only values already passed through `ShellQuote.quote`.
 - All file paths handled by jobs are absolute POSIX paths. Relative paths are only allowed for `MachineSettings.tempDir`, where relative means relative to that machine's `$HOME`.
 - ssh options on every ssh/rsync/scp invocation: `-o ControlMaster=auto -o ControlPath=<controlDir>/%C -o ControlPersist=10m -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3`.
 - Default preset: name `AV1 (script)`, args exactly `-map 0 -c:a copy -c:s copy -c:v libsvtav1`.
@@ -24,6 +24,10 @@
 - Default video extensions: `mkv, mp4, m4v, avi, mov, webm, ts, m2ts, wmv, flv` (case-insensitive).
 - Default output root = `<parent of selection root>/av1`, with subfolders mirrored. `autoAccept` default `false`.
 - Theme: dark Material 3 by default.
+
+## Open Questions
+
+**OQ1 — answered 2026-12-12: encodes keep running when the app disconnects.** Encodes (local and remote) run detached on the worker (`nohup`/`setsid`), writing progress to a file the app polls; the app re-attaches after a reconnect, restart or crash. Cancel kills by saved pid. Closing the app asks whether to keep encodes running or cancel them. Tasks 12–15 and 18 below reflect this; the stdin watchdog is gone.
 
 ## Review Focus
 
@@ -45,15 +49,18 @@
 **Interfaces:**
 - Produces: `fun main()` in `zip.sadan.transcode.MainKt` opening a window titled `Transcode`. Later tasks replace the window content with `App(model)`.
 
-- [ ] **Step 1: `git init`** in `/home/meyer/dev/kt/transcode`. `.gitignore`: `build/`, `.gradle/`, `.kotlin/`, `.idea/`, `local.properties`, `result`.
+- [ ] **Step 1: `.gitignore`** (repo already initialised): `build/`, `.gradle/`, `.kotlin/`, `.idea/`, `local.properties`, `result`.
 - [ ] **Step 2: Gradle files.**
-  - `settings.gradle.kts`: rootProject `transcode`, same repositories and foojay plugin as sample-kmp, `include(":composeApp")`.
+  - Generate the wrapper at Gradle 9.9.4: copy the wrapper files from sample-kmp, then run `./gradlew wrapper --gradle-version 9.9.4` and check `gradle/wrapper/gradle-wrapper.properties` points at `gradle-9.9.4-bin.zip`.
+  - `settings.gradle.kts`: rootProject `transcode`, same repositories as sample-kmp, foojay plugin `1.0.0`, `include(":composeApp")`.
   - `gradle.properties`: copied from sample-kmp.
-  - `libs.versions.toml`: versions from the Tech Stack line, plus plugins `kotlinMultiplatform`, `composeMultiplatform`, `composeCompiler`, `composeHotReload` (1.0.0-beta07), `kotlinSerialization` (`org.jetbrains.kotlin.plugin.serialization`, version ref kotlin), and libs `kotlinx-coroutinesSwing`, `kotlinx-serializationJson`, `kotest-runnerJunit5`, `kotest-assertionsCore`, `kotest-property`.
-  - Look up the latest Kotest `6.0.x` on Maven Central and pin it.
+  - `libs.versions.toml`: versions from the Tech Stack line, plus plugins `kotlinMultiplatform`, `composeMultiplatform`, `composeCompiler`, `composeHotReload` (1.3.0), `kotlinSerialization` (`org.jetbrains.kotlin.plugin.serialization`, version ref kotlin), and libs `kotlinx-coroutinesSwing`, `kotlinx-serializationJson`, `kotest-runnerJunit5`, `kotest-assertionsCore`, `kotest-property`.
+  - Pin every version exactly as in the Tech Stack line. Library `compose-material3` = `org.jetbrains.compose.material3:material3:1.13.0`. Use direct coordinates, not the deprecated `compose.material3` accessor.
 - [ ] **Step 3: `composeApp/build.gradle.kts`.**
   - `kotlin { jvm { testRuns["test"].executionTask.configure { useJUnitPlatform() } } }`, plus `jvmToolchain(21)`.
-  - jvmMain deps: `compose.desktop.currentOs`, `compose.material3`, `compose.materialIconsExtended`, coroutines-swing, serialization-json.
+  - jvmMain deps: `compose.desktop.currentOs`, `libs.compose.material3`, coroutines-swing, serialization-json.
+  - No `material-icons-extended`: it stopped at 1.7.3 and doesn't track CMP 1.13. UI uses text buttons and unicode glyphs (↑ ↓ ⟳ ⚙ ✕) instead of icons.
+  - Fix every deprecation warning the build prints before committing. Kotlin 2.5 and CMP 1.13 may have renamed DSL calls; follow the replacement the warning names.
   - jvmTest deps: the three kotest libs.
   - `compose.desktop.application.mainClass = "zip.sadan.transcode.MainKt"`, packageName `transcode`.
 - [ ] **Step 4: `flake.nix`.** Copy the structure of `/home/meyer/dev/kt/goodclipboardmanager/flake.nix`.
@@ -513,8 +520,8 @@ class Transfer(private val registry: MachineRegistry, private val hasRsync: (Mac
 
 ### Task 12: Job model and job store
 
-**Files:**
-- Create: `transcode/Job.kt`, `store/JobStore.kt`
+**Files** (package `zip.sadan.transcode.job` for Job, per ledger ruling R7):
+- Create: `job/Job.kt`, `store/JobStore.kt`
 - Test: `store/JobStoreSpec.kt`
 
 **Interfaces:**
@@ -530,137 +537,155 @@ class Transfer(private val registry: MachineRegistry, private val hasRsync: (Mac
     val workerJobDir: String? = null /* absolute, on worker */, val hopDir: String? = null /* local */,
     val partialOutput: String? = null /* on source machine */, val error: String? = null,
     val log: List<String> = emptyList() /* stderr tail, max 200 */, val inputDurationSec: Double? = null,
+    val encodePid: Long? = null /* ffmpeg pid on the worker while a detached encode runs */,
+    val cleanupPending: Boolean = false /* cancel/cleanup couldn't reach the worker yet */,
     val createdAt: Long, val finishedAt: Long? = null)
-data class JobProgress(val phase: JobState, val fraction: Double?, val fps: Double?, val speed: Double?, val etaSeconds: Long?)
+data class JobProgress(val phase: JobState, val fraction: Double?, val fps: Double?, val speed: Double?, val etaSeconds: Long?,
+                       val reconnecting: Boolean = false)
 class JobStore(private val file: Path) {
     val jobs: StateFlow<List<Job>>        // queue order
     fun upsert(job: Job); fun remove(id: String); fun move(id: String, delta: Int); fun get(id: String): Job?
-    /** On load: jobs with state.active, plus BlockedLowDisk, become Interrupted. Everything else is kept as-is. */
+    /** On load: StagingIn, StagingOut, BlockedLowDisk -> Interrupted. Encoding with encodePid != null stays Encoding
+     *  (the scheduler re-attaches to the still-running encode). Encoding with encodePid == null -> Interrupted. Everything else kept. */
 }
 ```
   Saves are atomic (tmp + ATOMIC_MOVE) and happen on every mutation.
 
 - [ ] **Step 1: Write failing tests.**
   - Upsert 3 jobs, reload from the file: same order and fields
-  - A job saved as `Encoding` loads as `Interrupted`. `AwaitingReview` loads as `AwaitingReview`.
+  - On reload: `StagingIn` → `Interrupted`; `Encoding` with `encodePid = 123` stays `Encoding` with pid 123; `Encoding` with no pid → `Interrupted`; `AwaitingReview` unchanged; `cleanupPending = true` survives
   - `move(id, -1)` swaps with the previous job. Moving the first job up is a no-op.
   - The `log` field is capped at 200 lines by a helper `Job.withLog(lines)`: given 250 lines, it keeps the last 200
 - [ ] **Step 2: Run, expect FAIL.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run, expect PASS.**
-- [ ] **Step 5: Commit.** `git add -A && git commit -m "add job model and persistent job store"`
+- [ ] **Step 5: Commit.** `git commit -m "add job model and persistent job store"` (explicit paths)
 
 ---
 
-### Task 13: Job runner (pipeline, cancel, crash recovery)
+### Task 13: Job runner (pipeline, detached encode, re-attach, cancel, recovery)
 
 **Files:**
-- Create: `transcode/JobRunner.kt`
-- Test: `transcode/JobRunnerSpec.kt`
+- Create: `job/JobRunner.kt`, `job/EncodeScripts.kt`
+- Test: `job/JobRunnerSpec.kt`, `job/EncodeScriptsSpec.kt`
 
 **Interfaces:**
 - Consumes: `MachineRegistry`, `MachineService.capabilities`, `SettingsStore`, `Transfer`, `Ffprobe`, `FfmpegProgressParser`, `JobStore`, `ShellQuote`.
 - Produces:
 ```kotlin
 interface JobExecutor {
-    suspend fun execute(job: Job, onProgress: (JobProgress) -> Unit): Job   // returns job in AwaitingReview | Failed | Cancelled
+    /** Fresh job: full pipeline. Job in Encoding with encodePid != null: re-attach (skip stage-in and launch).
+     *  Returns the job in AwaitingReview | Failed. On coroutine cancellation it persists the outcome (see Cancellation) and rethrows. */
+    suspend fun execute(job: Job, onProgress: (JobProgress) -> Unit, userCancelled: () -> Boolean): Job
     suspend fun cleanupInterrupted(job: Job)
 }
-class JobRunner(...) : JobExecutor {
-    companion object {
-        fun ffmpegArgv(ffmpeg: String, input: String, preset: Preset, output: String): List<String>
-        // listOf(ffmpeg,"-nostdin","-hide_banner","-y","-i",input) + preset.args + listOf("-progress","pipe:1","-nostats",output)
-        fun watchdogScript(argv: List<String>): String
-        // "${ShellQuote.join(argv)} </dev/null & p=\$!; echo PID:\$p; (cat >/dev/null; kill \$p 2>/dev/null) & wait \$p"
-    }
+object EncodeScripts {
+    fun ffmpegArgv(ffmpeg: String, input: String, preset: Preset, output: String, progressFile: String): List<String>
+    // listOf(ffmpeg,"-nostdin","-hide_banner","-y","-i",input) + preset.args + listOf("-progress",progressFile,"-nostats",output)
+    fun launchScript(jobDir: String, argv: List<String>): String
+    fun statusScript(jobDir: String, pid: Long): String
+    fun parseStatus(output: String): EncodeStatus   // last "STATUS:" line wins
 }
+sealed interface EncodeStatus { val progressLines: List<String>
+    data class Running(override val progressLines: List<String>) : EncodeStatus
+    data class Exited(val code: Int, override val progressLines: List<String>) : EncodeStatus
+    data class Gone(override val progressLines: List<String>) : EncodeStatus }
+class JobRunner(..., private val pollIntervalMs: Long = 2_000, private val maxBackoffMs: Long = 30_000) : JobExecutor
 ```
-  Pipeline. Each step persists via `JobStore.upsert` before acting; `jobId = job.id`.
-  1. Resolve the worker temp dir: `caps(worker).resolve(settings.machineSettings(worker).tempDir)`, then `workerJobDir = "$tempDir/$jobId"`. Persist, then `mkdir -p`.
-  2. Probe the input on the source machine to get `inputDurationSec`. Probe failure gives `Failed("probe failed: …")`.
-  3. **StagingIn**: if `source.machine != worker`, `Transfer.copy` to `"$workerJobDir/in.<ext>"`. Otherwise the input path is used in place.
-  4. **Encoding**: output = `"$workerJobDir/out.<ext of job.output>"`.
-     - Local worker: `start(ffmpegArgv)`.
-     - Remote worker: `start(listOf("sh","-c", watchdogScript(argv)))`. Parse a first stdout line `PID:<n>` into `remotePid` (kept in memory).
-     - stdout lines go to `FfmpegProgressParser`, then `onProgress`. The stderr tail goes to `log`.
-     - Non-zero exit gives `Failed("ffmpeg exited <code>")` with the log.
-  5. **StagingOut**: `partialOutput = "<dir of output>/.<name>.partial.<ext>"`. Persist.
-     - If `job.output.path` already exists on the source machine (`test -e`): `Failed("output exists: <path>")` (Review Focus 3).
-     - Otherwise copy (same machine: `move = true`) to partialOutput, then `mv -n -- partial final` on the source machine, then re-check that partial no longer exists.
-  6. **Cleanup**: `rm -rf -- workerJobDir` and the hop dir. This runs in `finally` under `withContext(NonCancellable)` for every outcome.
-  7. Return `state = AwaitingReview` with `finishedAt`.
+  Files inside `workerJobDir`: `in.<ext>` (staged input), `out.<ext>`, `progress.log`, `stderr.log`, `ffmpeg.pid`, `exit.code`.
 
-  Cancellation (coroutine cancelled): in `NonCancellable`, `kill <remotePid>` on the worker if one is known, then `RunningProcess` is destroyed by `await`, then cleanup and partial removal. Returns `Cancelled`. The `CancellationException` is rethrown after persisting.
+  **Detached encode** (same mechanism for local and remote workers; scripts run via `listOf("sh","-c", script)` through the worker's runner):
+  - `launchScript`: `cd` into the job dir, then start a background wrapper that survives the launching shell/ssh session ending (stdin `</dev/null`, stdout/stderr redirected, `nohup`, and `setsid` when `command -v setsid` succeeds). The wrapper runs ffmpeg in the background with `2>stderr.log`, writes ffmpeg's own pid to `ffmpeg.pid`, waits for it, then writes its exit code to `exit.code`. The launch script waits up to 5 s for `ffmpeg.pid` to be non-empty and prints `PID:<n>`; non-zero exit if it never appears. Values are interpolated only via `ShellQuote.quote`/`join`.
+  - `statusScript`: prints `tail -n 40 progress.log` (if present), then exactly one final line: `STATUS:EXIT:<code>` if `exit.code` exists, else `STATUS:RUNNING` if `kill -0 <pid>` succeeds, else `STATUS:GONE`.
 
-  `cleanupInterrupted(job)`:
-  - Remove `workerJobDir` on the worker, `hopDir`, and `partialOutput` on the source machine.
-  - For a local worker, also run `pkill -f -- <workerJobDir>`; exit 1 (nothing matched) is fine.
-  - All steps are best-effort: they log and continue on error, including when the machine is offline (then the job's error is set to `"cleanup pending: <machine> offline"` and the state stays Interrupted).
+  Pipeline. Each step persists via `JobStore.upsert` before acting:
+  1. Resolve the worker temp dir: `caps(worker).resolve(settings.machineSettings(worker).tempDir)`, `workerJobDir = "$tempDir/${job.id}"`. Persist, `mkdir -p`.
+  2. Probe the input on the source machine for `inputDurationSec`. Failure → `Failed("probe failed: …")`.
+  3. **StagingIn**: if `source.machine != worker`, `Transfer.copy` to `"$workerJobDir/in.<ext>"`; else use the input in place.
+  4. **Encoding**: run `launchScript` with `ffmpegArgv(..., output = "$workerJobDir/out.<ext of job.output>", progressFile = "$workerJobDir/progress.log")`; parse `PID:<n>`; persist `encodePid` immediately.
+  5. **Poll** every `pollIntervalMs`: run `statusScript`, feed `progressLines` to a fresh `FfmpegProgressParser`, report the last emitted progress via `onProgress`.
+     - Runner failure (exception, or ssh exit 255) → `onProgress(... reconnecting = true)`, back off (double, cap `maxBackoffMs`), keep polling. Never fails the job on its own.
+     - `Exited(0)` → stage out. `Exited(n)` → `Failed("ffmpeg exited n")`, `log` = `tail -n 200 stderr.log`. `Gone` → `Failed("encode process disappeared (worker rebooted?)")`.
+  6. **StagingOut**: `partialOutput = "<dir of output>/.<name>.partial.<ext>"`, persist. If `job.output.path` exists on the source (`test -e`) → `Failed("output exists: <path>")` (Review Focus 3). Else copy (same machine: `move = true`) to partial, `mv -n -- partial final`, verify partial gone.
+  7. **Cleanup**: `rm -rf -- workerJobDir` and the hop dir, under `withContext(NonCancellable)`, for AwaitingReview / Failed / user-Cancelled outcomes (NOT for shutdown-detach, below).
+  8. Return `AwaitingReview` with `finishedAt`, `encodePid = null`.
 
-- [ ] **Step 1: Write failing tests.** Use a test preset `Preset("fast", listOf("-map","0","-c:a","copy","-c:v","libx264","-preset","ultrafast"))` and inputs generated with lavfi (2 s clip; a 120 s 1080p clip for the cancel test). Local machine as both source and worker. Temp dir under a Kotest `tempdir()`.
-  - Happy path, input named `it's a $test "x".mkv`:
-    - returned state is `AwaitingReview`
-    - the output exists at `job.output.path` and ffprobe shows 2 streams
-    - `workerJobDir` no longer exists
-    - the input still exists
-    - progress callbacks include an `Encoding` phase with fraction > 0
-  - Review Focus 4, preset `-c:v doesnotexist`: state `Failed`, `log` non-empty, error contains `ffmpeg exited`, job dir gone, input exists
-  - Review Focus 3, output file created before execute: state `Failed`, error starts with `output exists`, the pre-existing output is unchanged (same bytes), job dir gone, no `.partial` file left
-  - Cancel: launch execute, wait for an `Encoding` progress, cancel the job coroutine. Then `pgrep -f <workerJobDir>` exits 1 within 3 s, the job dir is gone, and the persisted state is `Cancelled`.
-  - `cleanupInterrupted`: create a fake job dir, a hop dir and a partial file, call it, and all three are gone
-  - `watchdogScript(listOf("ffmpeg","-i","a b"))` starts with `"'ffmpeg' '-i' 'a b' </dev/null & p=$!; echo PID:$p;"`
-  - Gated on `TRANSCODE_SSH_TEST_HOST`:
-    - remote worker with a local source: `AwaitingReview`, output local, remote job dir gone
-    - remote cancel: after cancel, `ssh host pgrep -f <jobDir>` exits 1 within 5 s
+  **Re-attach**: `execute` on a job with `state == Encoding && encodePid != null` starts at step 5.
+
+  **Cancellation** (coroutine cancelled), in `NonCancellable`:
+  - `userCancelled() == true`: if `encodePid` known → `kill -TERM <pid>`, wait up to 5 s for `kill -0` to fail, then `kill -KILL <pid>`; then cleanup and partial removal; persist `Cancelled`. If the worker is unreachable → persist `Cancelled` with `cleanupPending = true`. Rethrow.
+  - `userCancelled() == false` (app shutdown): during Encoding with a pid → persist the job unchanged (state `Encoding`, `encodePid` set) and rethrow, leaving ffmpeg running. During any other phase → cleanup, persist as `Queued` with runtime fields cleared (it restarts next launch). Rethrow.
+
+  `cleanupInterrupted(job)` (also used for `cleanupPending`): best-effort `kill -KILL <encodePid>` if alive, remove `workerJobDir` on the worker, `hopDir`, and `partialOutput` on the source; on success clear `cleanupPending`; if the machine is offline keep/set `cleanupPending = true` with error `"cleanup pending: <machine> offline"`.
+
+- [ ] **Step 1: Write failing tests.** Test preset `Preset("fast", listOf("-map","0","-c:a","copy","-c:v","libx264","-preset","ultrafast"))`; inputs from lavfi (2 s clip; a 120 s 1080p clip for cancel/detach tests); local source and worker; temp dir under a Kotest `tempdir()`; `pollIntervalMs = 200`.
+  - `EncodeScriptsSpec`: `ffmpegArgv` exact list; `parseStatus("frame=1\nprogress=continue\nSTATUS:RUNNING")` → `Running` with 2 progress lines; `"STATUS:EXIT:3"` → `Exited(3, …)`; `"STATUS:GONE"` → `Gone`. Launch detaches: run `launchScript` locally with argv `listOf("sleep","30")` through `LocalRunner`; after the launching process has exited, `kill -0 <pid>` succeeds; then kill it.
+  - Happy path, input named `it's a $test "x".mkv`: `AwaitingReview`; output at `job.output.path` with 2 streams; `workerJobDir` gone; input exists; progress includes `Encoding` with fraction > 0.
+  - Review Focus 4, preset `-c:v doesnotexist`: `Failed`, error contains `ffmpeg exited`, `log` non-empty, job dir gone, input exists.
+  - Review Focus 3, output pre-created: `Failed`, error starts `output exists`, pre-existing output bytes unchanged, job dir gone, no `.partial` left.
+  - User cancel: after an `Encoding` progress, cancel with `userCancelled = { true }` → within 6 s `kill -0 <encodePid>` fails, job dir gone, persisted `Cancelled`.
+  - **Survives shutdown + re-attach**: after an `Encoding` progress, cancel with `userCancelled = { false }` → `kill -0 <encodePid>` still succeeds, persisted job is `Encoding` with that pid; then `execute(persistedJob, …)` again → `AwaitingReview` and the job dir gone.
+  - Gone: a persisted `Encoding` job with the pid of an exited process and no `exit.code` → `Failed`, error contains `disappeared`.
+  - Reconnecting: worker runner seam whose status call fails twice then delegates to the real runner → progress saw `reconnecting = true`, job still completes `AwaitingReview`.
+  - `cleanupInterrupted`: fake job dir, hop dir, partial → all gone; with a live `sleep` pid as `encodePid` → it is killed.
+  - Carried from Task 3 review (ledger): a `RunningProcess`/runner test that stdin stays open until cancel is no longer load-bearing (no watchdog); skip it.
+  - Gated on `TRANSCODE_SSH_TEST_HOST`: remote worker, local source → `AwaitingReview`, remote job dir gone; remote user cancel → `ssh host kill -0 <pid>` fails within 6 s; remote shutdown-detach then re-attach → `AwaitingReview`.
 - [ ] **Step 2: Run, expect FAIL.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run, expect PASS** (local, then with `TRANSCODE_SSH_TEST_HOST=10.0.0.97`).
-- [ ] **Step 5: Commit.** `git add -A && git commit -m "add job runner pipeline with cancel and recovery"`
+- [ ] **Step 5: Commit.** `git commit -m "add job runner with detached encodes, re-attach and recovery"` (explicit paths)
 
 ---
 
 ### Task 14: Scheduler
 
 **Files:**
-- Create: `transcode/Scheduler.kt`
-- Test: `transcode/SchedulerSpec.kt`
+- Create: `job/Scheduler.kt`
+- Modify: `job/Job.kt` (add `val inputSize: Long = 0`)
+- Test: `job/SchedulerSpec.kt`
 
 **Interfaces:**
-- Consumes: `JobStore`, `JobExecutor`, `SettingsStore`, `DiskFree`, `MachineService`, `Ffprobe` (input size for disk check uses `FileEntry.size` captured at enqueue → add `val inputSize: Long` to `Job` with default 0).
-- Produces:
+- Consumes: `JobStore`, `JobExecutor`, `SettingsStore`.
+- Produces (ledger rulings R3, R4 applied):
 ```kotlin
 class Scheduler(private val store: JobStore, private val executor: JobExecutor, private val settings: SettingsStore,
-                private val freeBytes: suspend (Machine, String) -> Long?, private val scope: CoroutineScope,
+                private val isOnline: (Machine) -> Boolean,
+                private val freeBytes: suspend (Machine) -> Long?,   // resolves the worker temp dir itself; null = unknown -> not startable this tick
+                private val scope: CoroutineScope,
+                private val onJobFinished: suspend (Job) -> Unit = {},  // called when a job reaches AwaitingReview
                 private val recheckIntervalMs: Long = 30_000) {
     val progress: StateFlow<Map<String, JobProgress>>
-    fun start()                                     // runs startup cleanupInterrupted for Interrupted jobs, then dispatch loop
-    fun enqueue(jobs: List<Job>)
-    fun cancel(id: String)                          // running -> cancel coroutine; queued/blocked -> Cancelled
-    fun retry(id: String)                           // Failed/Cancelled/Interrupted/Rejected -> new Queued copy with cleared runtime fields
-    fun reassign(id: String, worker: Machine)       // only Queued/BlockedLowDisk/Interrupted/Failed
-    fun move(id: String, delta: Int); fun remove(id: String)   // remove only non-active
     val runningCount: StateFlow<Int>
+    fun start()     // cleanupInterrupted for Interrupted and cleanupPending jobs; re-attach (execute) every Encoding job with encodePid; then dispatch loop
+    fun enqueue(jobs: List<Job>)
+    fun cancel(id: String)          // user cancel: running -> userCancelled=true + cancel coroutine; queued/blocked -> Cancelled
+    fun retry(id: String)           // Failed/Cancelled/Interrupted/Rejected -> new Queued copy, runtime fields cleared
+    fun reassign(id: String, worker: Machine)   // only Queued/BlockedLowDisk/Interrupted/Failed
+    fun move(id: String, delta: Int); fun remove(id: String)   // remove only non-active
+    suspend fun shutdown(cancelEncodes: Boolean)  // cancels every running job coroutine with userCancelled = cancelEncodes, joins them
 }
 ```
-  Dispatch loop. It wakes on enqueue, job completion, settings change, or the recheck tick.
-  - Walk Queued and BlockedLowDisk jobs in store order.
-  - Skip a job when its worker has `running >= maxConcurrent`, or the worker isn't Online.
-  - Otherwise check `freeBytes(worker, tempDir)`. When it's `< inputSize * 2`, set `BlockedLowDisk`; when it's sufficient again, go back to start.
-  - Then launch `executor.execute` in a child job tracked by id.
+  Dispatch loop. Wakes on enqueue, job completion, settings change, or the recheck tick.
+  - Walk Queued and BlockedLowDisk jobs in store order. Skip when the worker has `running >= maxConcurrent` or `!isOnline(worker)`.
+  - `freeBytes(worker)`: null → skip this tick; `< inputSize * 2` → `BlockedLowDisk`; enough again → start.
+  - Launch `executor.execute(job, onProgress, userCancelled = { flag for this job })` in a child job tracked by id.
+  - Re-attached jobs count toward `running` but are started regardless of `maxConcurrent` and `isOnline` (the runner's poll loop handles reconnecting).
   - Lowering maxConcurrent affects only new starts.
 
-- [ ] **Step 1: Write failing tests** with a fake `JobExecutor`. `execute` suspends on a per-job `CompletableDeferred` and records the max concurrent count per worker.
-  - Local max 1, remote max 1; enqueue L1, L2, L3, R1: immediately L1 and R1 are running and L2/L3 are Queued. Completing L1 starts L2.
-  - Local max 2: two local jobs run at once
-  - `cancel` on a running job: the fake sees cancellation and the state is `Cancelled`
-  - `freeBytes` returns 100 for a job with `inputSize = 100`: state `BlockedLowDisk`. Flip it to 1000 and advance past the recheck: the job runs.
-  - `reassign` of a queued job from Local to Remote: it runs on Remote
-  - `retry` of a Failed job gives a Queued job with `error == null` and `log` empty
-  - `start()` calls `cleanupInterrupted` once for each Interrupted job
+- [ ] **Step 1: Write failing tests** with a fake `JobExecutor` (suspends on a per-job `CompletableDeferred`, records max concurrent per worker and the `userCancelled()` value seen at cancellation).
+  - Local max 1, remote max 1; enqueue L1, L2, L3, R1: L1 and R1 run, L2/L3 Queued. Completing L1 starts L2.
+  - Local max 2: two local jobs at once.
+  - `cancel` on a running job: fake sees cancellation with `userCancelled() == true`.
+  - `shutdown(cancelEncodes = false)`: fake sees `userCancelled() == false`; `shutdown(true)`: `true`.
+  - `freeBytes` 100 with `inputSize = 100` → `BlockedLowDisk`; flip to 1000, advance past recheck (use a small `recheckIntervalMs`) → runs.
+  - `reassign` queued job Local→Remote → runs on Remote.
+  - `retry` of Failed → Queued, `error == null`, `log` empty.
+  - `start()`: `cleanupInterrupted` once per Interrupted job and once per `cleanupPending` job; an `Encoding` job with `encodePid` is executed immediately even when its worker is offline.
+  - `onJobFinished` called with the job when the fake returns `AwaitingReview`.
 - [ ] **Step 2: Run, expect FAIL.**
 - [ ] **Step 3: Implement.** Add `inputSize` to `Job`.
 - [ ] **Step 4: Run, expect PASS.**
-- [ ] **Step 5: Commit.** `git add -A && git commit -m "add per-machine job scheduler"`
+- [ ] **Step 5: Commit.** `git commit -m "add per-machine job scheduler"` (explicit paths)
 
 ---
 
@@ -687,7 +712,8 @@ class TranscodeForm(val source: Machine, val selectionRoot: String, val inputs: 
   - Queue panel is a right-side drawer toggled by "Queue (N running)" in the top bar. Each row shows:
     - file name, worker chip, state, `LinearProgressIndicator` (indeterminate when fraction is null), `%`, fps, `speed x`, ETA `m:ss`
     - buttons: Cancel (active/queued), Retry (Failed/Cancelled/Interrupted/Rejected), Remove (non-active), ↑/↓, "Move to…" menu (reassign), "Log" (dialog showing `job.log` in monospace)
-  - Window close while `runningCount > 0`: a confirm dialog "N jobs running will be cancelled". On confirm, cancel all, wait for cleanup (max 15 s), then exit.
+  - Window close while `runningCount > 0`: a dialog "N jobs running" with **Keep encodes running** (`scheduler.shutdown(cancelEncodes = false)`: encodes keep going on their workers and are re-attached next launch; jobs mid-transfer restart next launch), **Cancel all** (`shutdown(true)`), and **Back**. Wait at most 15 s for shutdown, then exit.
+  - Queue rows show "reconnecting…" while `progress.reconnecting` is true.
 
 - [ ] **Step 1: Write failing tests.**
   - `workerEligibility(Remote("x"), Online(caps without libsvtav1))` with DEFAULT preset gives `"missing encoder: libsvtav1"`
@@ -818,6 +844,8 @@ object PresetForm {
   - `10.0.0.97` file encoded on `sadanvps` (2-hop)
   - For each: output plays, streams match, worker temp dirs are empty (`ls ~/.cache/transcode` on each machine), and the original is removed only after Accept.
   - Cancel a remote encode: `ssh 10.0.0.97 pgrep ffmpeg` is empty.
-  - `kill -9` the app mid-encode on both a local and a remote job. The remote ffmpeg exits within seconds. On relaunch the jobs show Interrupted and their temp dirs are gone.
+  - `kill -9` the app mid-encode on both a local and a remote job. Both ffmpeg processes keep running. On relaunch both jobs show Encoding (re-attached) with live progress and finish normally.
+  - Mid remote encode, cut the network for ~2 min (or suspend the laptop): the job shows "reconnecting…", then resumes progress without restarting.
+  - Close the app with an encode running and pick **Cancel all**: ffmpeg is gone on the worker and the temp dir removed.
   - Recursive select with same-named files in two subfolders mirrors into `av1/<sub>/` with no conflict.
 - [ ] **Step 6: Commit.** `git add -A && git commit -m "add settings screen"`

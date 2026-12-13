@@ -19,11 +19,11 @@ Goals
 - Replace the multi-terminal workflow: pick files, pick machine, watch progress, review, accept.
 - Default preset = exactly the script's ffmpeg args.
 - Parallel jobs across machines and N concurrent jobs per machine.
+- Encodes survive the app disconnecting (closed, crashed, laptop asleep, network drop): they run detached on the worker and the app re-attaches. (Decided 2026-12-12, OQ1.)
 
 Non-goals (v1)
 - Embedded video player (VLC external).
 - Automatic load balancing (user picks the machine; queued jobs can be reassigned).
-- Jobs surviving app exit (closing the app cancels running jobs, with a confirm dialog).
 - Windows/macOS packaging polish (Linux first; nothing deliberately Linux-only except where noted).
 
 Anti-goals (failure even if it "works")
@@ -35,7 +35,7 @@ Anti-goals (failure even if it "works")
 
 - NixOS. JDK 21 installed. `ffmpeg`, `ffprobe`, `ssh`, `rsync`, VLC 3.0.24 on PATH. No mpv, no sshfs.
 - `~/.ssh/config` hosts: `sadanvps`, `10.0.0.97`. Keys include `id_mldsa44_ed25519` (post-quantum; unsupported by JVM SSH libs, hence the system-ssh decision).
-- Sibling `sample-kmp` uses Kotlin 2.2.20, Compose MP 1.9.0, coroutines 1.10.2, compose hot-reload. Match them.
+- Use the latest stable Kotlin and libraries (as of 2026-12-12): Kotlin 2.5.0, Compose MP 1.13.0, coroutines 1.11.0, serialization 1.13.0, Kotest 6.2.7, Compose Hot Reload 1.3.0, Gradle 9.9.4. Sibling `sample-kmp` is only a reference for the project layout; its versions are outdated.
 - Sibling `goodclipboardmanager/flake.nix` has a devShell with the LD_LIBRARY_PATH Compose desktop needs on NixOS. Copy it (trim the clipboard-specific bits).
 - Remote hosts are assumed to have `ffmpeg`/`ffprobe` (the script already runs there). Path per host is configurable.
 
@@ -96,20 +96,18 @@ SSH method (user picked **system ssh + rsync**)
   1. **Stage in**: if source ≠ worker, copy input to the worker's temp dir. Local↔remote: `rsync --partial --info=progress2 -s`. Remote↔remote (different hosts): two hops through local temp (no assumption the servers can SSH to each other). Same machine: no copy, read in place.
   2. **Encode**: `ffmpeg -nostdin -hide_banner -y -i in <preset args> -progress pipe:1 -nostats <tmp out>`. Progress from `out_time_us` / probed duration; show %, fps, speed, ETA. Last ~200 stderr lines kept for the log view. Output always goes to a temp name (`.<name>.partial.<ext>`) first.
   3. **Stage out**: copy result to the output path on the source machine (rsync, same hops rule), then rename into place. Never overwrite an existing output without asking (conflict marked at enqueue).
-  4. **Cleanup**: remove worker temp files. Runs on failure/cancel too.
+  4. **Cleanup**: remove worker temp files. Runs on failure/cancel too. Exception: a local worker keeps its job dir (encode output and staged input) until accept, reject or remove, so review plays both without the network.
   5. **Awaiting review**: shows input vs output side by side (size, % saved, duration match ±1s, stream count/codecs) and flags mismatches (e.g. duration differs, stream dropped).
-- Remote cancel: launch remote ffmpeg as `sh -c 'echo PID:$$; exec ffmpeg …'`, keep the PID, cancel = `ssh alias kill <pid>` then kill the local ssh process. Local cancel = `Process.destroy`.
-- **Crash safety** (app killed, no clean exit):
-  - Remote ffmpeg runs under a stdin watchdog, so it dies when the local ssh dies: `sh -c 'ffmpeg … </dev/null & p=$!; echo PID:$p; (cat >/dev/null; kill $p 2>/dev/null) & wait $p'`. The app keeps the ssh process's stdin open; when that closes (cancel, crash, network drop), the watchdog kills ffmpeg.
+- **Detached encodes** (local and remote alike): ffmpeg is launched in the job dir under `nohup` (and `setsid` when available), with `-progress progress.log`, stderr to `stderr.log`, its pid in `ffmpeg.pid` and its exit code in `exit.code`. The app saves the pid to the job store, then polls a status script every 2 s (last progress lines + RUNNING / EXIT:n / GONE). A failed poll means "reconnecting…" with backoff, never a failed job.
+- **Cancel** = `kill -TERM <pid>`, then `-KILL` after 5 s, then cleanup. If the worker is unreachable the job is marked Cancelled with cleanup pending, retried later.
+- **App close / crash**: on close the user picks "Keep encodes running" or "Cancel all". Running encodes are re-attached on the next launch (also after a crash). Jobs that were mid-transfer are cleaned up and restart (close) or come back Interrupted (crash).
   - Each job's temp files live in `<temp dir>/<job id>/`. Job id, worker and temp path are saved to the job store before stage in starts.
-  - On startup, for each interrupted job, the app removes its job dir on the worker (and any local hop dir), then marks the job "interrupted" with retry/discard.
-  - Partial outputs at the destination use the `.partial` name, so they're also removed on startup.
-  - Local ffmpeg runs as a child process. On a JVM crash it's orphaned, so the startup cleanup also does `pkill -f` on a per-job marker in the local temp path.
+  - On startup: Encoding jobs with a saved pid are re-attached; Interrupted / cleanup-pending jobs get their job dir, hop dir and `.partial` output removed (and a leftover pid killed).
 - Scheduler: per-machine semaphore = max concurrent. Transfers count toward the job's slot. Queued jobs can be reordered, reassigned to another machine, or removed. Failed jobs: retry button.
-- Queue and settings saved to JSON in `~/.config/transcode/`. On restart, jobs that were running come back as "interrupted" (retry or discard). Finished jobs awaiting review come back unchanged.
+- Queue and settings saved to JSON in `~/.config/transcode/`. On restart, running encodes are re-attached; jobs that were mid-transfer come back as "interrupted" (retry or discard). Finished jobs awaiting review come back unchanged.
 
 ### Review (verify before delete)
-- **Play output**: local file opens `vlc <path>`. Remote file: resolve the alias with `ssh -G alias` (hostname/user/port) and open `vlc sftp://user@host:port/path`. If VLC can't authenticate (libssh2 lacks the user's key types and agent fallback fails), use "Download & play": rsync to local cache, then play, then delete the cache copy on accept/reject. Also "Play original" for comparison.
+- **Play output**: the local worker's kept copy when there is one, else a local file opens `vlc <path>`. Remote file: a loopback HTTP server (random token per file, byte ranges) streams it with `tail -c +N` over the app's multiplexed ssh, so the user's ssh config and keys apply and VLC can seek. VLC's own sftp access is not used: it ignores `~/.ssh/config`, tries only `id_rsa`/`id_dsa` and rejects ed25519 host keys. "Download & play" (rsync to local cache, deleted on accept/reject) stays for remote outputs without a kept copy. "Play original" works the same way (kept staged input first) for comparison.
 - **Accept**: delete original (`rm --` locally or over SSH), mark done. Bulk accept allowed, with a confirm dialog listing the files.
 - **Reject**: delete output, keep original, mark rejected (re-queue with another preset possible).
 - Setting (off by default): "auto-accept when checks pass", for when trust is earned. It reproduces the script's behaviour safely.
@@ -144,7 +142,7 @@ flake.nix, settings.gradle.kts, build.gradle.kts, gradle/libs.versions.toml
 5. `FfmpegProgress` parser + local-only encode job + queue UI.
 6. Transfers (rsync stage in/out, 2-hop remote↔remote) + remote encode + cancel/cleanup.
 7. Scheduler with per-machine concurrency, reassign/reorder, persistence.
-8. Review: verify checks, VLC play (local, sftp, download fallback), accept/reject.
+8. Review: verify checks, VLC play (local, kept local-worker copies, ssh-backed HTTP stream, download fallback), accept/reject.
 
 ## Verification
 
@@ -152,6 +150,6 @@ flake.nix, settings.gradle.kts, build.gradle.kts, gradle/libs.versions.toml
 - Integration: generate a short test clip (`ffmpeg -f lavfi -i testsrc2=duration=10 -f lavfi -i sine=duration=10 -c:v libx264 -c:a aac test.mkv`), then run each path:
   local→local, local file on `10.0.0.97`, `10.0.0.97` file on local, `10.0.0.97`→`sadanvps` (2-hop). Check output plays in VLC, streams match, temp dirs are empty afterwards, original gone only after Accept.
 - Cancel mid-encode on a remote host, then `ssh host pgrep ffmpeg` shows nothing and temp files are gone.
-- `kill -9` the app mid-encode (local and remote job). Remote ffmpeg should exit within seconds (watchdog). On relaunch the job shows "interrupted" and its temp dirs are gone.
+- `kill -9` the app mid-encode (local and remote job). ffmpeg keeps running; on relaunch the jobs re-attach and finish. A ~2 min network cut mid-encode shows "reconnecting…" and resumes.
 - Recursive selection with same-named files in two subfolders: outputs mirror into `av1/<sub>/` with no conflict.
 - Run the app via `./gradlew :composeApp:run` inside `nix develop`. Check the UI by hand / with screenshots.

@@ -1,0 +1,136 @@
+package zip.sadan.transcode.machine
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import zip.sadan.transcode.store.MachineSettings
+import zip.sadan.transcode.store.SettingsStore
+import java.nio.file.Files
+
+class CapabilitiesSpec : FunSpec({
+    val output = "HOME=/home/u\nFFMPEG=1\nFFPROBE=1\nRSYNC=0\nGNUFIND=1\nENCODERS\n Encoders:\n V..... = Video\n ------\n" +
+        " V....D libsvtav1            SVT-AV1\n A....D aac                  AAC\n"
+
+    test("parse reads keys and encoders") {
+        Capabilities.parse(output) shouldBe
+            Capabilities("/home/u", true, true, false, true, setOf("libsvtav1", "aac"))
+    }
+
+    test("parse reads the CPU count, null when missing or not a positive number") {
+        Capabilities.parse("HOME=/h\nCPUS=12\nENCODERS\n").cpus shouldBe 12
+        Capabilities.parse(output).cpus shouldBe null
+        Capabilities.parse("HOME=/h\nCPUS=\nENCODERS\n").cpus shouldBe null
+        Capabilities.parse("HOME=/h\nCPUS=0\nENCODERS\n").cpus shouldBe null
+    }
+
+    test("resolve keeps absolute and anchors relative to home") {
+        val caps = Capabilities.parse(output)
+        caps.resolve(".cache/transcode") shouldBe "/home/u/.cache/transcode"
+        caps.resolve("/tmp/x") shouldBe "/tmp/x"
+    }
+
+    test("resolve expands a leading ~ to home") {
+        val caps = Capabilities.parse(output)
+        caps.resolve("~/.cache/transcode") shouldBe "/home/u/.cache/transcode"
+        caps.resolve("~") shouldBe "/home/u"
+    }
+
+    test("parseDf multiplies available kilobytes") {
+        DiskFree.parseDf("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100 50 42 55% /\n") shouldBe 42L * 1024
+    }
+
+    test("parseDf handles spaces in the filesystem name and the mount point") {
+        val header = "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+        DiskFree.parseDf(header + "//nas/my share 1000 400 600 40% /mnt/nas\n") shouldBe 600L * 1024
+        DiskFree.parseDf(header + "my pool/data 1000 400 77 84% /mnt/my disk\n") shouldBe 77L * 1024
+    }
+
+    test("script run locally reports ffmpeg and libsvtav1") {
+        val r = runBlocking { LocalRunner().run(listOf("sh", "-c", Capabilities.script(MachineSettings(Machine.Local)))) }
+        r.ok shouldBe true
+        val caps = Capabilities.parse(r.stdout)
+        caps.ffmpeg shouldBe true
+        caps.home.isNotEmpty() shouldBe true
+        caps.cpus shouldBe Runtime.getRuntime().availableProcessors()
+        caps.encoders shouldContain "libsvtav1"
+    }
+
+    test("freeBytes creates the directory and reports space") {
+        val dir = Files.createTempDirectory("df").resolve("a b/c")
+        (runBlocking { DiskFree.freeBytes(LocalRunner(), dir.toString()) } > 0L) shouldBe true
+        Files.isDirectory(dir) shouldBe true
+    }
+
+    test("machine service connects local and orders machines") {
+        val tmp = Files.createTempDirectory("ms")
+        val cfg = tmp.resolve("config")
+        Files.writeString(cfg, "Host alpha beta\nHost *\n")
+        val store = SettingsStore(tmp.resolve("settings.json"))
+        store.update { it.copy(manualHosts = listOf("beta", "gamma")) }
+        val scope = CoroutineScope(Dispatchers.Default)
+        val svc = MachineService(MachineRegistry(tmp.resolve("ctl")), store, scope, cfg)
+        svc.allMachines.value shouldBe listOf(
+            Machine.Local, Machine.Remote("alpha"), Machine.Remote("beta"), Machine.Remote("gamma"),
+        )
+        store.update { s -> s.copy(machines = s.machines + MachineSettings(Machine.Remote("beta"), enabled = false)) }
+        val expected = listOf(Machine.Local, Machine.Remote("alpha"), Machine.Remote("gamma"))
+        withTimeout(10_000) { svc.machines.first { it == expected } }
+        svc.connect(Machine.Local)
+        val st = withTimeout(30_000) { svc.status.first { it[Machine.Local.id] is MachineStatus.Online } }
+        (st[Machine.Local.id] as MachineStatus.Online).caps.ffmpeg shouldBe true
+        svc.capabilities(Machine.Local)!!.ffmpeg shouldBe true
+        svc.capabilities(Machine.Remote("alpha")) shouldBe null
+    }
+
+    class FakeRunner(val onRun: () -> CommandResult) : CommandRunner {
+        override val machine: Machine = Machine.Local
+        override suspend fun run(args: List<String>): CommandResult = onRun()
+        override fun start(args: List<String>): RunningProcess = throw UnsupportedOperationException()
+    }
+
+    fun offlineFor(onRun: () -> CommandResult): MachineStatus? {
+        val tmp = Files.createTempDirectory("ms")
+        val svc = MachineService(
+            MachineRegistry(tmp.resolve("ctl")), SettingsStore(tmp.resolve("s.json")),
+            CoroutineScope(Dispatchers.Default), tmp.resolve("none"),
+        ) { FakeRunner(onRun) }
+        svc.connect(Machine.Local)
+        return runBlocking { withTimeout(10_000) { svc.status.first { it[Machine.Local.id] is MachineStatus.Offline } } }[Machine.Local.id]
+    }
+
+    test("runner exception becomes Offline with its message") {
+        offlineFor { throw java.io.IOException("boom") } shouldBe MachineStatus.Offline("boom")
+    }
+
+    test("non-zero exit becomes Offline with trimmed stderr") {
+        offlineFor { CommandResult(255, "", " denied \n") } shouldBe MachineStatus.Offline("denied")
+    }
+
+    test("non-zero exit with empty stderr reports the exit code") {
+        offlineFor { CommandResult(3, "", "") } shouldBe MachineStatus.Offline("exit 3")
+    }
+
+    test("output without HOME becomes Offline") {
+        val st = offlineFor { CommandResult(0, "FFMPEG=1\nENCODERS\n", "") } as MachineStatus.Offline
+        st.error shouldContain "HOME"
+    }
+
+    test("parse without HOME throws") {
+        shouldThrow<IllegalArgumentException> { Capabilities.parse("HOME=\nFFMPEG=1\nENCODERS\n") }
+        shouldThrow<IllegalArgumentException> { Capabilities.parse("FFMPEG=1\n") }
+    }
+
+    test("freeBytes throws with stderr on non-zero exit") {
+        val e = shouldThrow<IllegalStateException> {
+            runBlocking { DiskFree.freeBytes(FakeRunner { CommandResult(1, "", "no space\n") }, "/x") }
+        }
+        e.message shouldBe "no space"
+    }
+})

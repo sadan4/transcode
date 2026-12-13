@@ -1,0 +1,294 @@
+package zip.sadan.transcode.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.dp
+import zip.sadan.transcode.AppModel
+import zip.sadan.transcode.Preset
+import zip.sadan.transcode.machine.Machine
+import zip.sadan.transcode.machine.MachineStatus
+import zip.sadan.transcode.preset.PresetBuilder
+import zip.sadan.transcode.store.MachineSettings
+
+@Composable
+fun SettingsScreen(model: AppModel, onClose: () -> Unit) {
+    val focus = LocalFocusManager.current
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextButton(onClick = { focus.clearFocus(); onClose() }) { Text("← Back") }
+            Text("Settings", style = MaterialTheme.typography.titleLarge)
+        }
+        HorizontalDivider()
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            MachinesSection(model)
+            HorizontalDivider()
+            PresetsSection(model)
+            HorizontalDivider()
+            GeneralSection(model)
+        }
+    }
+}
+
+/** Text field that writes back on focus loss or Enter, not on every keystroke. */
+@Composable
+internal fun CommitField(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    error: (String) -> String? = { null },
+    onCommit: (String) -> Unit,
+) {
+    var text by remember(value) { mutableStateOf(value) }
+    var focused by remember { mutableStateOf(false) }
+    val message = error(text)
+    fun commit() {
+        val t = text.trim()
+        if (t != value && message == null) onCommit(t)
+    }
+    val pendingCommit by rememberUpdatedState(::commit)
+    DisposableEffect(Unit) { onDispose { pendingCommit() } }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        label = { Text(label) },
+        singleLine = true,
+        isError = message != null,
+        supportingText = message?.let { { Text(it, color = MaterialTheme.colorScheme.error) } },
+        modifier = modifier
+            .onFocusChanged {
+                if (focused && !it.isFocused) commit()
+                focused = it.isFocused
+            }
+            .onPreviewKeyEvent {
+                if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
+                    commit()
+                    true
+                } else false
+            },
+    )
+}
+
+@Composable
+private fun SectionTitle(text: String) = Text(text, style = MaterialTheme.typography.titleMedium)
+
+@Composable
+private fun MachinesSection(model: AppModel) {
+    val focus = LocalFocusManager.current
+    val machines by model.machineService.allMachines.collectAsState()
+    val settings by model.settings.settings.collectAsState()
+    val statuses by model.machineService.status.collectAsState()
+    var newHost by remember { mutableStateOf("") }
+
+    SectionTitle("Machines")
+    machines.forEach { m ->
+        key(m.id) {
+            val ms = settings.machineSettings(m)
+            // Set by "Remove": the fields' blur/dispose commits must not re-add settings for (or connect) the host.
+            val removed = remember { mutableStateOf(false) }
+            fun edit(recheck: Boolean = false, transform: (MachineSettings) -> MachineSettings) {
+                if (removed.value) return
+                model.settings.update { s ->
+                    val next = transform(s.machineSettings(m))
+                    s.copy(machines = if (s.machines.any { it.machine == m }) s.machines.map { if (it.machine == m) next else it } else s.machines + next)
+                }
+                if (recheck) model.machineService.connect(m)
+            }
+            Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(m.label(), style = MaterialTheme.typography.titleSmall, modifier = Modifier.width(160.dp))
+                        Switch(checked = ms.enabled, onCheckedChange = { c -> edit { it.copy(enabled = c) } })
+                        Text("Max concurrent")
+                        OutlinedButton(onClick = { focus.clearFocus(); edit { it.copy(maxConcurrent = (it.maxConcurrent - 1).coerceIn(1, 16)) } }, enabled = ms.maxConcurrent > 1) { Text("−") }
+                        Text(ms.maxConcurrent.toString())
+                        OutlinedButton(onClick = { focus.clearFocus(); edit { it.copy(maxConcurrent = (it.maxConcurrent + 1).coerceIn(1, 16)) } }, enabled = ms.maxConcurrent < 16) { Text("+") }
+                        val cpus = (statuses[m.id] as? MachineStatus.Online)?.caps?.cpus
+                        OutlinedButton(onClick = { focus.clearFocus(); edit { it.copy(maxConcurrent = cpus!!) } }, enabled = cpus != null && ms.maxConcurrent != cpus) { Text("nproc") }
+                        if (m is Machine.Remote && m.alias in settings.manualHosts) {
+                            TextButton(onClick = {
+                                removed.value = true
+                                focus.clearFocus()
+                                model.settings.update { s ->
+                                    s.copy(
+                                        manualHosts = s.manualHosts - m.alias,
+                                        defaultWorker = s.defaultWorker.takeIf { it != m },
+                                        startupMachine = s.startupMachine.takeIf { it != m },
+                                    )
+                                }
+                            }) { Text("✕ Remove") }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CommitField(ms.tempDir, "Temp dir", Modifier.weight(1f), error = { if (it.isBlank()) "required" else null }) { v -> edit { it.copy(tempDir = v) } }
+                        CommitField(ms.ffmpeg, "ffmpeg", Modifier.weight(1f), error = { if (it.isBlank()) "required" else null }) { v -> edit(recheck = true) { it.copy(ffmpeg = v) } }
+                        CommitField(ms.ffprobe, "ffprobe", Modifier.weight(1f), error = { if (it.isBlank()) "required" else null }) { v -> edit(recheck = true) { it.copy(ffprobe = v) } }
+                    }
+                    CapabilityRow(statuses[m.id]) { model.machineService.connect(m) }
+                }
+            }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(newHost, { newHost = it }, label = { Text("Add host (ssh alias)") }, singleLine = true, modifier = Modifier.width(320.dp))
+        Button(
+            enabled = newHost.isNotBlank(),
+            onClick = {
+                val alias = newHost.trim()
+                model.settings.update { s -> if (alias in s.manualHosts) s else s.copy(manualHosts = s.manualHosts + alias) }
+                newHost = ""
+            },
+        ) { Text("Add host") }
+    }
+    val disabled = { m: Machine -> if (settings.machineSettings(m).enabled) null else "disabled" }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Picker(
+            "Default worker",
+            settings.defaultWorker?.label() ?: "Source machine",
+            listOf<Machine?>(null) + machines,
+            { it?.label() ?: "Source machine" },
+            { it?.let(disabled) },
+        ) { m -> model.settings.update { it.copy(defaultWorker = m) } }
+        Picker(
+            "Startup tab",
+            (settings.startupMachine ?: Machine.Local).label(),
+            machines,
+            { it.label() },
+            disabled,
+        ) { m -> model.settings.update { it.copy(startupMachine = m.takeIf { it != Machine.Local }) } }
+    }
+}
+
+@Composable
+private fun CapabilityRow(status: MachineStatus?, onRecheck: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        when (status) {
+            is MachineStatus.Online -> {
+                val c = status.caps
+                Chip("ffmpeg", c.ffmpeg)
+                Chip("ffprobe", c.ffprobe)
+                Chip("rsync", c.rsync)
+                Chip("GNU find", c.gnuFind)
+                Chip("svtav1", "libsvtav1" in c.encoders)
+            }
+            MachineStatus.Connecting -> Text("Checking…")
+            is MachineStatus.Offline -> Text(status.error, color = MaterialTheme.colorScheme.error, maxLines = 2, modifier = Modifier.weight(1f, fill = false))
+            else -> Text("Not checked")
+        }
+        OutlinedButton(onClick = onRecheck, enabled = status != MachineStatus.Connecting) { Text("Re-check") }
+    }
+}
+
+@Composable
+internal fun Chip(label: String, ok: Boolean) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = if (ok) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
+    ) {
+        Text("$label ${if (ok) "✓" else "✗"}", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun PresetsSection(model: AppModel) {
+    val focus = LocalFocusManager.current
+    val settings by model.settings.settings.collectAsState()
+    val machines by model.machineService.allMachines.collectAsState()
+    val statuses by model.machineService.status.collectAsState()
+    val presets = settings.presets
+    val encoders = machines.mapNotNull { m ->
+        val caps = (statuses[m.id] as? MachineStatus.Online)?.caps ?: model.machineService.capabilities(m)
+        caps?.let { m.label() to it.encoders }
+    }
+
+    // Indices of expanded cards, shifted along when presets are inserted or removed. A lone preset starts open.
+    var expanded by remember { mutableStateOf(if (presets.size == 1) setOf(0) else emptySet()) }
+
+    SectionTitle("Presets")
+    presets.forEachIndexed { index, preset ->
+        key(index) {
+            PresetCard(
+                preset = preset,
+                machineEncoders = encoders,
+                canDelete = presets.size > 1,
+                expanded = index in expanded,
+                onToggle = { expanded = if (index in expanded) expanded - index else expanded + index },
+                onChange = { next -> model.settings.update { s -> s.copy(presets = s.presets.mapIndexed { i, p -> if (i == index) next else p }) } },
+                onDuplicate = {
+                    focus.clearFocus()
+                    model.settings.update { s -> s.copy(presets = s.presets.toMutableList().apply { add(index + 1, preset.copy(name = "${preset.name} copy")) }) }
+                    expanded = expanded.map { if (it > index) it + 1 else it }.toSet() + (index + 1)
+                },
+                onDelete = {
+                    focus.clearFocus()
+                    model.settings.update { s -> s.copy(presets = s.presets.filterIndexed { i, _ -> i != index }) }
+                    expanded = expanded.filter { it != index }.map { if (it > index) it - 1 else it }.toSet()
+                },
+            )
+        }
+    }
+    OutlinedButton(onClick = {
+        focus.clearFocus()
+        expanded = expanded + presets.size
+        model.settings.update { s -> s.copy(presets = s.presets + Preset.fromBuilder("New preset", PresetBuilder())) }
+    }) { Text("Add preset") }
+}
+
+@Composable
+private fun GeneralSection(model: AppModel) {
+    val settings by model.settings.settings.collectAsState()
+    SectionTitle("General")
+    CommitField(
+        value = settings.videoExtensions.joinToString(", "),
+        label = "Video extensions (comma separated)",
+        modifier = Modifier.fillMaxWidth(),
+        error = { if (PresetForm.parseExtensions(it).isEmpty()) "at least one extension" else null },
+    ) { v -> model.settings.update { it.copy(videoExtensions = PresetForm.parseExtensions(v)) } }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Switch(checked = settings.autoAccept, onCheckedChange = { c -> model.settings.update { it.copy(autoAccept = c) } })
+        Column {
+            Text("Auto-accept")
+            Text(
+                "Deletes the original automatically when all checks pass",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}

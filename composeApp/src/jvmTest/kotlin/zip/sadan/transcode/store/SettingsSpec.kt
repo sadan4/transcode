@@ -1,0 +1,52 @@
+package zip.sadan.transcode.store
+
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
+import java.nio.file.Files
+import kotlin.io.path.exists
+import kotlin.io.path.writeText
+import zip.sadan.transcode.Preset
+import zip.sadan.transcode.machine.Machine
+
+class SettingsSpec : FunSpec({
+    fun tmp() = Files.createTempDirectory("settings-spec")
+
+    test("round trip persists across stores") {
+        val file = tmp().resolve("settings.json")
+        SettingsStore(file).update { it.copy(autoAccept = true) }
+        SettingsStore(file).settings.value.autoAccept shouldBe true
+    }
+    test("update creates missing parent dirs") {
+        val file = tmp().resolve("a/b/settings.json")
+        SettingsStore(file).update { it.copy(manualHosts = listOf("h")) }
+        SettingsStore(file).settings.value.manualHosts shouldBe listOf("h")
+    }
+    test("missing file gives defaults") {
+        val s = SettingsStore(tmp().resolve("settings.json")).settings.value
+        s shouldBe Settings()
+        s.presets.first() shouldBe Preset.DEFAULT
+    }
+    test("corrupt json gives defaults and renames file to .bad") {
+        val file = tmp().resolve("settings.json")
+        file.writeText("{not json")
+        SettingsStore(file).settings.value shouldBe Settings()
+        file.exists() shouldBe false
+        file.resolveSibling("settings.json.bad").exists() shouldBe true
+    }
+    test("machine settings with machines round trip") {
+        val file = tmp().resolve("settings.json")
+        val ms = MachineSettings(Machine.Remote("box"), maxConcurrent = 3)
+        SettingsStore(file).update { it.copy(machines = it.machines + ms) }
+        SettingsStore(file).settings.value.machineSettings(Machine.Remote("box")) shouldBe ms
+    }
+    test("default worker and startup machine round trip") {
+        val file = tmp().resolve("settings.json")
+        SettingsStore(file).update { it.copy(defaultWorker = Machine.Remote("box"), startupMachine = Machine.Local) }
+        val s = SettingsStore(file).settings.value
+        s.defaultWorker shouldBe Machine.Remote("box")
+        s.startupMachine shouldBe Machine.Local
+    }
+    test("unknown machine gets defaults") {
+        Settings().machineSettings(Machine.Remote("x")).maxConcurrent shouldBe 1
+    }
+})
