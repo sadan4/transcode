@@ -66,10 +66,8 @@ fun App(model: AppModel) {
             if (root != null && files.isNotEmpty()) {
                 form = TranscodeForm(
                     state.machine,
-                    root,
                     files,
                     model.settings.settings.value.presets.ifEmpty { listOf(Preset.DEFAULT) },
-                    home = state.home,
                     preferredWorker = model.settings.settings.value.defaultWorker,
                 )
             }

@@ -445,8 +445,22 @@ class JobRunner(
                 if (!ok) problems += "local: cannot remove $dir"
             }
         }
-        job.partialOutput?.let { p -> removeOn(job.source.machine, p, null, recursive = false)?.let(problems::add) }
+        job.partialOutput?.let { p ->
+            val problem = removeOn(job.source.machine, p, null, recursive = false)
+            if (problem == null) removeEmptyTempDir(job.source.machine, p)
+            problem?.let(problems::add)
+        }
         return problems.firstOrNull()
+    }
+
+    /** `rmdir` of [path]'s [OutputPlanner.TEMP_DIR], best effort: it stays while other encodes use it. */
+    private suspend fun removeEmptyTempDir(machine: Machine, path: String) {
+        if (!OutputPlanner.inTempDir(path)) return
+        try {
+            runOn(machine, listOf("rmdir", "--", PosixPath.parent(path)))
+        } catch (e: Unreachable) {
+            // Harmless leftover.
+        }
     }
 
     /** `rm -rf -- dir` (only if its name is [requiredName]) or `rm -f -- file`; one retry, since the encode wrapper

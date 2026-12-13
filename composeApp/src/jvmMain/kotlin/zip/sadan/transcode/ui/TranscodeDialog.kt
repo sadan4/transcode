@@ -28,12 +28,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import zip.sadan.transcode.AppModel
+import zip.sadan.transcode.job.OutputPlanner
 import zip.sadan.transcode.job.PlannedOutput
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.MachineStatus
@@ -53,7 +52,7 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
     // null until the existence check for the current output paths has finished.
     var existing by remember { mutableStateOf<Set<String>?>(null) }
     var checkError by remember { mutableStateOf<String?>(null) }
-    val outputs = form.plan(emptySet(), emptySet()).map { it.output }
+    val outputs = form.pathsToCheck()
     LaunchedEffect(outputs) {
         existing = null
         checkError = null
@@ -88,10 +87,6 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
     val workerReason = eligibility(form.worker)
     val canEnqueue = existing != null && plan.none { it.conflict != null } && workerReason == null && plan.isNotEmpty()
 
-    var outputField by remember(form) { mutableStateOf(TextFieldValue(form.outputRoot, TextRange(form.outputRoot.length))) }
-    // Null when the source machine cannot be listed (a remote that went offline); the field then suggests nothing.
-    val completer = remember(form) { runCatching { FolderCompleter(model.lister(form.source), form.home) }.getOrNull() }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Transcode ${form.inputs.size} file${if (form.inputs.size == 1) "" else "s"}") },
@@ -103,15 +98,9 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
                 }
                 if (workerReason != null) Text("${form.worker.label()}: $workerReason", color = MaterialTheme.colorScheme.error)
                 Expectations(form.expectations(probes), probes.size, form.inputs.size, probing)
-                PathField(
-                    value = outputField,
-                    onValueChange = {
-                        outputField = it
-                        form.outputRoot = it.text
-                    },
-                    complete = { completer?.complete(it, showHidden = false) },
-                    label = { Text("Output folder (on ${form.source.label()})") },
-                    modifier = Modifier.fillMaxWidth(),
+                Text(
+                    "Each encode is written to a hidden ${OutputPlanner.TEMP_DIR} folder next to its original. Review then replaces the original or deletes the encode.",
+                    style = MaterialTheme.typography.bodySmall,
                 )
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Checkbox(form.forceMkv, { form.forceMkv = it })
@@ -126,7 +115,7 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
                         val bad = p.conflict != null
                         Column(Modifier.fillMaxWidth()) {
                             Text(
-                                "${p.input.substringAfterLast('/')}  →  ${p.output}",
+                                "${p.input.substringAfterLast('/')}  →  ${p.target.substringAfterLast('/')}",
                                 color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                 style = MaterialTheme.typography.bodySmall,
                             )

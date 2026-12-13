@@ -34,6 +34,7 @@ import zip.sadan.transcode.job.JobState
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.probe.ProbeResult
+import zip.sadan.transcode.review.ReviewActions
 import zip.sadan.transcode.review.VerifyReport
 
 private val WARNING = Color(0xFFFFB300)
@@ -49,6 +50,7 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
     var downloading by remember(job.id) { mutableStateOf<Double?>(null) }
     var downloadActive by remember(job.id) { mutableStateOf(false) }
     var confirmReject by remember(job.id) { mutableStateOf(false) }
+    var confirmReplace by remember(job.id) { mutableStateOf(false) }
 
     LaunchedEffect(job.id) {
         val input = model.ffprobe.probe(job.source).getOrNull()
@@ -138,9 +140,10 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
                 TextButton(enabled = !busy, onClick = { confirmReject = true }) {
                     Text("Reject", color = MaterialTheme.colorScheme.error)
                 }
-                TextButton(enabled = !busy && job.state == JobState.AwaitingReview, onClick = { decide { model.reviewActions.accept(job) } }) {
-                    Text("Accept (deletes original)")
-                }
+                TextButton(
+                    enabled = !busy && job.state == JobState.AwaitingReview && job.source.machine == job.output.machine,
+                    onClick = { confirmReplace = true },
+                ) { Text("Replace original") }
             }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Close") } },
@@ -157,6 +160,27 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
                 }) { Text("Delete output", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmReject = false }) { Text("Cancel") } },
+        )
+    }
+    if (confirmReplace) {
+        val target = ReviewActions.replaceTarget(job)
+        AlertDialog(
+            onDismissRequest = { confirmReplace = false },
+            title = { Text("Replace the original?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("The original is permanently deleted and the encoded output takes its place.")
+                    Text("Delete ${job.source.machine.label()}: ${job.source.path}", style = MaterialTheme.typography.bodySmall)
+                    Text("Move ${job.output.path}\nto ${target.path}", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    confirmReplace = false
+                    decide { model.reviewActions.replace(job) }
+                }) { Text("Replace original", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmReplace = false }) { Text("Cancel") } },
         )
     }
 }

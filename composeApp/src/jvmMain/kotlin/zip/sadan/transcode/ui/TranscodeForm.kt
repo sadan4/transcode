@@ -6,7 +6,6 @@ import androidx.compose.runtime.setValue
 import java.util.UUID
 import zip.sadan.transcode.Preset
 import zip.sadan.transcode.fs.FileEntry
-import zip.sadan.transcode.fs.PosixPath
 import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.OutputPlanner
 import zip.sadan.transcode.job.PlannedOutput
@@ -23,11 +22,8 @@ import zip.sadan.transcode.probe.ProbeResult
 
 class TranscodeForm(
     val source: Machine,
-    val selectionRoot: String,
     val inputs: List<FileEntry>,
     val presets: List<Preset>,
-    /** Home directory on [source]; a leading `~` in [outputRoot] expands to it. Null when unknown. */
-    val home: String? = null,
     /** Worker to use whenever it can run the preset, unless the user picked another; null means [source]. */
     val preferredWorker: Machine? = null,
 ) {
@@ -35,7 +31,6 @@ class TranscodeForm(
     /** Set once the user picks a worker; [preferredWorker] then stops overriding the choice. */
     private var workerPicked = false
     var preset: Preset by mutableStateOf(presets.first())
-    var outputRoot: String by mutableStateOf(OutputPlanner.defaultRoot(selectionRoot))
     var forceMkv: Boolean by mutableStateOf(false)
 
     private var lastExisting: Set<String> = emptySet()
@@ -75,11 +70,13 @@ class TranscodeForm(
         order.firstOrNull { eligibility(it) == null }?.let { worker = it }
     }
 
+    /** Outputs and replace targets whose existence [plan] needs. */
+    fun pathsToCheck(): List<String> = OutputPlanner.pathsToCheck(inputs.map { it.path }, forceMkv)
+
     fun plan(existing: Set<String>, queuedOutputs: Set<String>): List<PlannedOutput> {
         lastExisting = existing
         lastQueued = queuedOutputs
-        val root = home?.let { PosixPath.expandHome(outputRoot, it) } ?: outputRoot
-        return OutputPlanner.plan(selectionRoot, inputs.map { it.path }, root, forceMkv, existing, queuedOutputs)
+        return OutputPlanner.plan(inputs.map { it.path }, forceMkv, existing, queuedOutputs)
     }
 
     /**

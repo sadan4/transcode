@@ -283,9 +283,9 @@ private fun GeneralSection(model: AppModel) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Switch(checked = settings.autoAccept, onCheckedChange = { c -> model.settings.update { it.copy(autoAccept = c) } })
         Column {
-            Text("Auto-accept")
+            Text("Auto-replace")
             Text(
-                "Deletes the original automatically when all checks pass",
+                "Replaces the original with the encode automatically when all checks pass",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

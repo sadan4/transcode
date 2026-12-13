@@ -78,7 +78,7 @@ fun QueueScreen(model: AppModel, modifier: Modifier = Modifier) {
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
                     enabled = chosen.isNotEmpty() && !bulkBusy,
-                    onClick = { confirmBulk = true }) { Text("Accept selected (${chosen.size})") }
+                    onClick = { confirmBulk = true }) { Text("Replace selected (${chosen.size})") }
                 TextButton(onClick = {
                     selected = if (chosen.size == awaiting.size) emptySet() else awaiting.map { it.id }.toSet()
                 }) {
@@ -122,7 +122,7 @@ fun QueueScreen(model: AppModel, modifier: Modifier = Modifier) {
                 try {
                     val errors = mutableListOf<String>()
                     for (j in batch) {
-                        model.reviewActions.accept(j)
+                        model.reviewActions.replace(j)
                             .onFailure { errors += "${j.source.path.substringAfterLast('/')}: ${it.message}" }
                             .onSuccess { selected = selected - j.id }
                     }
@@ -182,13 +182,13 @@ private fun BulkAcceptDialog(
     val toAccept = BulkAccept.toAccept(jobs, reports, includeAnyway)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Accept ${jobs.size} job(s)?") },
+        title = { Text("Replace ${jobs.size} original(s)?") },
         text = {
             Column(
                 Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text("Each accepted job permanently deletes its original. Jobs with verification issues are left out unless you include them.")
+                Text("Each original is permanently replaced by its encode. Jobs with verification issues are left out unless you include them.")
                 if (loading) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                     Text("Verifying ${reports.size} of ${jobs.size}…", style = MaterialTheme.typography.bodySmall)
@@ -217,7 +217,7 @@ private fun BulkAcceptDialog(
         },
         confirmButton = {
             TextButton(enabled = !loading && toAccept.isNotEmpty(), onClick = { onConfirm(toAccept) }) {
-                Text("Delete ${toAccept.size} original(s) and accept")
+                Text("Replace ${toAccept.size} original(s)")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
@@ -232,7 +232,7 @@ private val JobState.label
         JobState.Encoding -> "Encoding"
         JobState.StagingOut -> "Copying out"
         JobState.AwaitingReview -> "Awaiting review"
-        JobState.Accepted -> "Accepted"
+        JobState.Accepted -> "Replaced"
         JobState.Rejected -> "Rejected"
         JobState.Failed -> "Failed"
         JobState.Cancelled -> "Cancelled"
@@ -246,8 +246,8 @@ private val JobState.description
         JobState.StagingIn -> "Copying the source file to the worker."
         JobState.Encoding -> "ffmpeg is encoding on the worker."
         JobState.StagingOut -> "Copying the encoded file back to the source machine."
-        JobState.AwaitingReview -> "Done. Review the output, then accept (deletes the original) or reject (deletes the output)."
-        JobState.Accepted -> "Output kept and original deleted."
+        JobState.AwaitingReview -> "Done. Review the output, then replace the original with it or reject (deletes the output)."
+        JobState.Accepted -> "Original replaced by the encode."
         JobState.Rejected -> "Output deleted and original kept."
         JobState.Failed -> "Stopped on an error. The original is untouched."
         JobState.Cancelled -> "Cancelled. The original is untouched."

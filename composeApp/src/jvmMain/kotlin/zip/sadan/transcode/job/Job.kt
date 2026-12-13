@@ -30,7 +30,7 @@ data class Job(
     val source: Location,
     val worker: Machine,
     val preset: Preset,
-    /** Final path on the source machine. */
+    /** On the source machine: in an [OutputPlanner.TEMP_DIR] next to the original until review replaces it. */
     val output: Location,
     val state: JobState = JobState.Queued,
     /** Absolute, on the worker. */
