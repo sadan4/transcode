@@ -3,6 +3,7 @@ package zip.sadan.transcode.job
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -25,6 +26,10 @@ import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.machine.RunningProcess
 import zip.sadan.transcode.machine.SshRunner
+import zip.sadan.transcode.preset.AudioCodec
+import zip.sadan.transcode.preset.AudioSource
+import zip.sadan.transcode.preset.PresetBuilder
+import zip.sadan.transcode.preset.VideoCodec
 import zip.sadan.transcode.probe.Ffprobe
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.MachineSettings
@@ -231,6 +236,30 @@ class JobRunnerSpec : FunSpec({
         out.parentFile.listFiles()!!.filter { ".partial" in it.name }.shouldBeEmpty()
         e.seen.any { it.phase == JobState.Encoding && (it.fraction ?: 0.0) > 0.0 } shouldBe true
         result.log.any { "Stream mapping" in it } shouldBe true
+    }
+
+    test("builder limited to FLAC converts the FLAC track to Opus and copies the AAC one") {
+        val clip = File(clips, "flac-aac.mkv")
+        if (!clip.exists()) {
+            ffmpeg(
+                "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10:duration=1",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+                "-map", "0:v", "-map", "1:a", "-map", "1:a",
+                "-c:v", "libx264", "-preset", "ultrafast", "-c:a:0", "aac", "-c:a:1", "flac", "-shortest", clip.path,
+            )
+        }
+        val e = env("in.mkv" to clip)
+        val preset = Preset.fromBuilder(
+            "flac",
+            PresetBuilder(video = VideoCodec.COPY, audio = AudioCodec.OPUS, audioBitrateK = 96, audioFrom = setOf(AudioSource.FLAC)),
+        )
+        val job = e.job(e.inputs.getValue("in.mkv"), preset)
+        val result = e.runner().runToRest(job, e::record) { false }
+
+        result.state shouldBe JobState.AwaitingReview
+        result.encodeArgs.shouldNotBeNull() shouldContain "-c:a:1"
+        val out = Ffprobe(e.registry, e.settings).probe(Location(Machine.Local, job.output.path)).getOrThrow()
+        out.streams.filter { it.codecType == "audio" }.map { it.codecName } shouldBe listOf("aac", "opus")
     }
 
     test("Review Focus 4: ffmpeg failure -> Failed with stderr tail, job dir gone, input kept") {

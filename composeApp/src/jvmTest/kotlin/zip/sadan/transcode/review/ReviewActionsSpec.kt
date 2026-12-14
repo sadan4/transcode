@@ -163,6 +163,39 @@ class ReviewActionsSpec : FunSpec({
         f.cleanup()
     }
 
+    test("replace with removeReplaced removes the job from the queue") {
+        val f = Fixture(); f.clean()
+        f.settings.update { it.copy(removeReplaced = true) }
+        val r = f.actions.replace(f.job())
+        r.isSuccess shouldBe true
+        r.getOrThrow().state shouldBe JobState.Accepted
+        f.store.get("j1") shouldBe null
+        f.cleanup()
+    }
+
+    test("replace without removeReplaced keeps the job") {
+        val f = Fixture(); f.clean()
+        f.actions.replace(f.job()).isSuccess shouldBe true
+        f.store.get("j1")!!.state shouldBe JobState.Accepted
+        f.cleanup()
+    }
+
+    test("a failed replace with removeReplaced keeps the job") {
+        val f = Fixture()
+        f.settings.update { it.copy(removeReplaced = true) }
+        f.actions.replace(f.job()).isFailure shouldBe true
+        f.store.get("j1")!!.state shouldBe JobState.AwaitingReview
+        f.cleanup()
+    }
+
+    test("autoAccept with removeReplaced removes the job") {
+        val f = Fixture(); f.clean()
+        f.settings.update { it.copy(autoAccept = true, removeReplaced = true) }
+        f.actions.onFinished(f.job())
+        f.store.get("j1") shouldBe null
+        f.cleanup()
+    }
+
     test("concurrent replaces act once") {
         val f = Fixture(); f.clean()
         val job = f.job()

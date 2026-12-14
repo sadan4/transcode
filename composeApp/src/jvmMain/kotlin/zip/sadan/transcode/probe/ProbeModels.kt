@@ -47,6 +47,7 @@ data class ProbeStream(
     @SerialName("sample_rate") val sampleRate: String? = null,
     val disposition: Map<String, Int> = emptyMap(),
     @SerialName("side_data_list") val sideData: List<ProbeSideData> = emptyList(),
+    val duration: String? = null,
 ) {
     val fps: Double?
         get() {

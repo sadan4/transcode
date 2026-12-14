@@ -42,14 +42,19 @@ data class Target(
     val audio: AudioCodec? = null,
     val downmix: Boolean = false,
     val subtitles: SubtitleMode? = null,
+    /** Source codecs the audio encode is limited to; null means every track. */
+    val audioFrom: Set<AudioSource>? = null,
 ) {
+    /** Whether the audio track [a] is re-encoded rather than copied. */
+    fun converts(a: AudioFact): Boolean = audio != null && audio != AudioCodec.COPY && (audioFrom == null || audioFrom.any { it.matches(a.codec) })
+
     companion object {
         private val VIDEO_FLAGS = setOf("-c:v", "-codec:v", "-vcodec")
         private val AUDIO_FLAGS = setOf("-c:a", "-codec:a", "-acodec")
         private val SUB_FLAGS = setOf("-c:s", "-codec:s", "-scodec")
 
         fun of(preset: Preset): Target {
-            preset.builder?.let { b -> return Target(b.video, b.bitDepth, b.audio, b.stereoDownmix, b.subtitles) }
+            preset.builder?.let { b -> return Target(b.video, b.bitDepth, b.audio, b.stereoDownmix, b.subtitles, b.audioFrom) }
             val args = preset.args
             fun last(flags: Set<String>): String? = args.zipWithNext().lastOrNull { it.first in flags }?.second
             val pixFmt = last(setOf("-pix_fmt"))
@@ -354,7 +359,12 @@ object CodecGuide {
         val a = target.audio ?: return
         if (a == AudioCodec.COPY) return
         val to = audioShort(a)
-        facts.audio.forEach { f ->
+        val (converted, copied) = facts.audio.partition(target::converts)
+        if (copied.isNotEmpty()) {
+            val labels = copied.map(::audioLabel).distinct().joinToString()
+            add(Note(Severity.INFO, if (converted.isEmpty()) "No audio track matches the preset's source codecs, so all audio is copied." else "$labels audio is copied unchanged."))
+        }
+        converted.forEach { f ->
             val from = audioLabel(f)
             when {
                 lossless(f) -> add(Note(Severity.INFO, "$from → $to: much smaller audio (often 70–90%), but no longer lossless."))
@@ -382,7 +392,8 @@ object CodecGuide {
             val v = target.video
             if (v != null && v != VideoCodec.COPY && v !in fit.video) add(Note(Severity.WARN, "${short(v)} video doesn't fit in .$ext files; $force."))
             val a = target.audio
-            if (a != null && a != AudioCodec.COPY && a !in fit.audio) add(Note(Severity.WARN, "${audioShort(a)} audio doesn't fit in .$ext files; $force."))
+            val convertsAny = target.audioFrom == null || facts.audio.any(target::converts)
+            if (a != null && a != AudioCodec.COPY && a !in fit.audio && convertsAny) add(Note(Severity.WARN, "${audioShort(a)} audio doesn't fit in .$ext files; $force."))
             if (target.subtitles == SubtitleMode.COPY) {
                 val bad = facts.subtitles - fit.subtitles
                 if (bad.isNotEmpty()) add(Note(Severity.WARN, "Copied subtitles (${bad.sorted().joinToString()}) can't go into .$ext files; $force or drop subtitles."))

@@ -29,6 +29,8 @@ class ReviewActions(
     private val settings: SettingsStore,
     private val clock: () -> Long = System::currentTimeMillis,
     private val runner: (Machine) -> CommandRunner = registry::runner,
+    /** Removes a replaced job from the queue when [zip.sadan.transcode.store.Settings.removeReplaced] is on. */
+    private val removeJob: (String) -> Unit = store::remove,
 ) {
     private val reports = ConcurrentHashMap<String, VerifyReport>()
     private val locks = ConcurrentHashMap<String, Mutex>()
@@ -47,7 +49,11 @@ class ReviewActions(
      * once the output is in place; with the same extension the move itself overwrites it. Once the original may be
      * gone the state change is recorded, whatever happens to the caller.
      */
-    suspend fun replace(job: Job): Result<Job> = guarded(job.id) { current ->
+    suspend fun replace(job: Job): Result<Job> = doReplace(job).onSuccess {
+        if (settings.settings.value.removeReplaced) removeJob(it.id)
+    }
+
+    private suspend fun doReplace(job: Job): Result<Job> = guarded(job.id) { current ->
         if (current.source == current.output) fail("source and output are the same file; nothing changed")
         if (current.source.machine != current.output.machine) fail("output and original are on different machines; nothing changed")
         val target = replaceTarget(current)

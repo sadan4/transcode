@@ -47,12 +47,37 @@ enum class AudioCodec(val encoder: String, val label: String) {
     }
 }
 
+/** Source audio codecs (ffprobe `codec_name`s) an audio encode can be limited to. */
+@Serializable
+enum class AudioSource(val label: String, private val codecs: Set<String>, private val prefix: String? = null) {
+    FLAC("FLAC", setOf("flac")),
+    PCM("PCM", emptySet(), "pcm_"),
+    TRUEHD("TrueHD", setOf("truehd", "mlp")),
+    DTS("DTS", setOf("dts")),
+    ALAC("ALAC", setOf("alac")),
+    AC3("AC3", setOf("ac3")),
+    EAC3("E-AC3", setOf("eac3")),
+    AAC("AAC", setOf("aac")),
+    MP3("MP3", setOf("mp3")),
+    OPUS("Opus", setOf("opus")),
+    VORBIS("Vorbis", setOf("vorbis")),
+    ;
+
+    fun matches(codecName: String?): Boolean =
+        codecName != null && (codecName in codecs || (prefix != null && codecName.startsWith(prefix)))
+}
+
 @Serializable
 enum class SubtitleMode(val label: String) { COPY("Copy"), DROP("Drop") }
 
-enum class Field { QUALITY, SPEED, FILM_GRAIN, MAX_HEIGHT, AUDIO_BITRATE }
+enum class Field { QUALITY, SPEED, FILM_GRAIN, MAX_HEIGHT, AUDIO_BITRATE, AUDIO_FROM }
 
-/** Structured preset settings; [toArgs] turns them into the ffmpeg arguments placed between input and output. */
+/**
+ * Structured preset settings; [toArgs] turns them into the ffmpeg arguments placed between input and output.
+ *
+ * [audioFrom] limits the audio encode to tracks in those source codecs, copying the rest; null converts every track.
+ * ffmpeg can't pick streams by codec, so such a preset needs the file's audio codecs (see [toArgs]).
+ */
 @Serializable
 data class PresetBuilder(
     val video: VideoCodec = VideoCodec.AV1_SVT,
@@ -64,6 +89,7 @@ data class PresetBuilder(
     val audio: AudioCodec = AudioCodec.COPY,
     val audioBitrateK: Int? = null,
     val stereoDownmix: Boolean = false,
+    val audioFrom: Set<AudioSource>? = null,
     val subtitles: SubtitleMode = SubtitleMode.COPY,
     val extraArgs: List<String> = emptyList(),
 ) {
@@ -76,7 +102,14 @@ data class PresetBuilder(
         filmGrain = filmGrain.takeIf { codec == VideoCodec.AV1_SVT },
     )
 
-    fun toArgs(): List<String> = buildList {
+    /** True when the audio args depend on the input file's audio codecs. */
+    val audioPerFile: Boolean get() = audio != AudioCodec.COPY && audioFrom != null
+
+    /**
+     * [audioCodecs] are the input's audio track codec names in stream order. They only matter when [audioPerFile]:
+     * without them every audio track is copied.
+     */
+    fun toArgs(audioCodecs: List<String?>? = null): List<String> = buildList {
         // 0:V (capital) skips cover art / attached pictures, which a video encoder would try to re-encode.
         addAll(listOf("-map", "0:V", "-map", "0:a?"))
         if (subtitles == SubtitleMode.COPY) addAll(listOf("-map", "0:s?", "-map", "0:t?"))
@@ -97,10 +130,21 @@ data class PresetBuilder(
             maxHeight?.let { addAll(listOf("-vf", "scale=-2:'min($it,ih)'")) }
         }
 
-        addAll(listOf("-c:a", audio.encoder))
-        if (audio != AudioCodec.COPY) {
-            audioBitrateK?.let { addAll(listOf("-b:a", "${it}k")) }
-            if (stereoDownmix) addAll(listOf("-ac", "2"))
+        if (audioPerFile) {
+            // Per-track options use output audio indexes; every audio track is mapped, so they match the input's.
+            addAll(listOf("-c:a", "copy"))
+            audioCodecs.orEmpty().forEachIndexed { i, codec ->
+                if (audioFrom!!.none { it.matches(codec) }) return@forEachIndexed
+                addAll(listOf("-c:a:$i", audio.encoder))
+                audioBitrateK?.let { addAll(listOf("-b:a:$i", "${it}k")) }
+                if (stereoDownmix) addAll(listOf("-ac:a:$i", "2"))
+            }
+        } else {
+            addAll(listOf("-c:a", audio.encoder))
+            if (audio != AudioCodec.COPY) {
+                audioBitrateK?.let { addAll(listOf("-b:a", "${it}k")) }
+                if (stereoDownmix) addAll(listOf("-ac", "2"))
+            }
         }
 
         if (subtitles == SubtitleMode.COPY) addAll(listOf("-c:s", "copy")) else add("-sn")
@@ -118,5 +162,6 @@ data class PresetBuilder(
         }
         if (maxHeight != null && maxHeight !in 144..8640) put(Field.MAX_HEIGHT, "144–8640")
         if (audio != AudioCodec.COPY && audioBitrateK != null && audioBitrateK !in 32..1536) put(Field.AUDIO_BITRATE, "32–1536 kb/s")
+        if (audioPerFile && audioFrom!!.isEmpty()) put(Field.AUDIO_FROM, "pick at least one source codec")
     }
 }

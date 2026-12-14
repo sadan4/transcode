@@ -49,6 +49,7 @@ import zip.sadan.transcode.AppModel
 import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobProgress
 import zip.sadan.transcode.job.JobState
+import zip.sadan.transcode.job.QueueGroup
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.review.VerifyReport
 
@@ -64,13 +65,15 @@ fun QueueScreen(model: AppModel, modifier: Modifier = Modifier) {
     val progress by model.scheduler.progress.collectAsState()
     val waitReasons by model.scheduler.waitReasons.collectAsState()
     val machines by model.machineService.machines.collectAsState()
+    val settings by model.settings.settings.collectAsState()
     var logJob by remember { mutableStateOf<Job?>(null) }
     var reviewJobId by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var confirmBulk by remember { mutableStateOf(false) }
     var bulkErrors by remember { mutableStateOf<List<String>>(emptyList()) }
     var bulkBusy by remember { mutableStateOf(false) }
-    val awaiting = jobs.filter { it.state == JobState.AwaitingReview }
+    val sorted = QueueGroup.sort(jobs, settings.queueOrder)
+    val awaiting = sorted.filter { it.state == JobState.AwaitingReview }
     val chosen = awaiting.filter { it.id in selected }
 
     Column(modifier.fillMaxSize()) {
@@ -99,12 +102,14 @@ fun QueueScreen(model: AppModel, modifier: Modifier = Modifier) {
         }
         if (jobs.isEmpty()) Text("No jobs", Modifier.padding(12.dp))
         LazyColumn(Modifier.fillMaxSize()) {
-            items(jobs, key = { it.id }) { job ->
+            items(sorted, key = { it.id }) { job ->
                 QueueRow(
                     model, job, progress[job.id], waitReasons[job.id], machines, onLog = { logJob = job },
                     selected = job.id in selected,
                     onSelect = { on -> selected = if (on) selected + job.id else selected - job.id },
                     onReview = { reviewJobId = job.id },
+                    upDelta = QueueGroup.moveDelta(jobs, sorted, job.id, -1),
+                    downDelta = QueueGroup.moveDelta(jobs, sorted, job.id, 1),
                 )
                 HorizontalDivider()
             }
@@ -276,6 +281,8 @@ private fun StateLabel(state: JobState) {
 private fun QueueRow(
     model: AppModel, job: Job, progress: JobProgress?, waitReason: String?, machines: List<Machine>, onLog: () -> Unit,
     selected: Boolean, onSelect: (Boolean) -> Unit, onReview: () -> Unit,
+    /** [Scheduler.move] deltas past the row above and below within the job's group; null when there is none. */
+    upDelta: Int?, downDelta: Int?,
 ) {
     val scheduler = model.scheduler
     var moveMenu by remember { mutableStateOf(false) }
@@ -342,8 +349,8 @@ private fun QueueRow(
             }
             if (!st.active) TextButton(onClick = { scheduler.remove(job.id) }) { Text("Remove") }
             if (st in REORDERABLE) {
-                TextButton(onClick = { scheduler.move(job.id, -1) }) { Text("↑") }
-                TextButton(onClick = { scheduler.move(job.id, 1) }) { Text("↓") }
+                TextButton(enabled = upDelta != null, onClick = { upDelta?.let { scheduler.move(job.id, it) } }) { Text("↑") }
+                TextButton(enabled = downDelta != null, onClick = { downDelta?.let { scheduler.move(job.id, it) } }) { Text("↓") }
                 Box {
                     TextButton(onClick = { moveMenu = true }) { Text("Move to…") }
                     DropdownMenu(moveMenu, { moveMenu = false }) {

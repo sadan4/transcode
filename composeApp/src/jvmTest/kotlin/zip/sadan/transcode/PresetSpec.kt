@@ -4,7 +4,12 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.Json
 import zip.sadan.transcode.machine.ShellQuote
+import zip.sadan.transcode.preset.AudioCodec
+import zip.sadan.transcode.preset.AudioSource
 import zip.sadan.transcode.preset.PresetBuilder
+import zip.sadan.transcode.probe.ProbeFormat
+import zip.sadan.transcode.probe.ProbeResult
+import zip.sadan.transcode.probe.ProbeStream
 import zip.sadan.transcode.preset.VideoCodec
 
 class PresetSpec : FunSpec({
@@ -34,4 +39,21 @@ class PresetSpec : FunSpec({
         p.requiredEncoders() shouldBe setOf("libx265")
         Json.decodeFromString<Preset>(Json.encodeToString(Preset.serializer(), p)) shouldBe p
     }
+    test("per-file audio builder requires its audio encoder and resolves args from the probe") {
+        val b = PresetBuilder(video = VideoCodec.COPY, audio = AudioCodec.OPUS, audioFrom = setOf(AudioSource.FLAC))
+        val p = Preset.fromBuilder("flac", b)
+        p.requiredEncoders() shouldBe setOf("libopus")
+        val probe = ProbeResult(
+            ProbeFormat(),
+            listOf(
+                ProbeStream(0, codecType = "video", codecName = "h264"),
+                ProbeStream(1, codecType = "audio", codecName = "flac"),
+                ProbeStream(2, codecType = "audio", codecName = "aac"),
+            ),
+            "{}",
+        )
+        p.argsFor(probe) shouldBe b.toArgs(listOf("flac", "aac"))
+        Preset("x", listOf("-c:v", "copy")).argsFor(probe) shouldBe listOf("-c:v", "copy")
+    }
 })
+

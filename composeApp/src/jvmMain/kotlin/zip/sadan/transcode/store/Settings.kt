@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import zip.sadan.transcode.Preset
+import zip.sadan.transcode.job.QueueGroup
 import zip.sadan.transcode.machine.Machine
 
 @Serializable
@@ -36,6 +37,10 @@ data class Settings(
     val presets: List<Preset> = listOf(Preset.DEFAULT),
     val videoExtensions: List<String> = listOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "wmv", "flv"),
     val autoAccept: Boolean = false,
+    /** Drops a job from the queue once its original is replaced. */
+    val removeReplaced: Boolean = false,
+    /** Order of the queue screen's groups; see [QueueGroup.normalize] for lists missing a group. */
+    val queueOrder: List<QueueGroup> = QueueGroup.DEFAULT_ORDER,
 ) {
     fun machineSettings(m: Machine): MachineSettings =
         machines.firstOrNull { it.machine == m } ?: MachineSettings(m)

@@ -3,6 +3,7 @@ package zip.sadan.transcode.ui
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Locale
+import kotlin.math.roundToInt
 import zip.sadan.transcode.probe.ProbeFormat
 import zip.sadan.transcode.probe.ProbeResult
 import zip.sadan.transcode.probe.ProbeStream
@@ -83,15 +84,16 @@ object ProbeDetails {
         if (d["attached_pic"] == 1) add("Cover art")
     }
 
-    fun fields(s: ProbeStream): List<Field> = when (kindOf(s)) {
-        Kind.Video -> videoFields(s)
-        Kind.Audio -> audioFields(s)
+    /** [file] supplies the fallback duration and total size used for the track's size. */
+    fun fields(s: ProbeStream, file: ProbeFormat = ProbeFormat()): List<Field> = when (kindOf(s)) {
+        Kind.Video -> videoFields(s, file)
+        Kind.Audio -> audioFields(s, file)
         Kind.Subtitle -> subtitleFields(s)
         Kind.Attachment -> attachmentFields(s)
         Kind.Other -> listOfNotNull(field("Language", language(s)), field("Title", s.title))
     }
 
-    private fun videoFields(s: ProbeStream): List<Field> = listOfNotNull(
+    private fun videoFields(s: ProbeStream, file: ProbeFormat): List<Field> = listOfNotNull(
         field("Resolution", if (s.width != null && s.height != null) "${s.width} × ${s.height}" else null),
         field("Aspect", aspect(s)),
         field("Frame rate", s.fps?.let { "${formatFps(it)} fps" }),
@@ -100,15 +102,17 @@ object ProbeDetails {
         field("Color", color(s)),
         field("Range", dynamicRange(s)),
         field("Bitrate", bitrate(s)),
+        field("Size", size(s, file)),
         field("Language", language(s)),
         field("Title", s.title),
     )
 
-    private fun audioFields(s: ProbeStream): List<Field> = listOfNotNull(
+    private fun audioFields(s: ProbeStream, file: ProbeFormat): List<Field> = listOfNotNull(
         field("Channels", channels(s)),
         field("Sample rate", s.sampleRate?.toIntOrNull()?.takeIf { it > 0 }?.let(::formatSampleRate)),
         field("Bit depth", s.bitsPerRawSample?.toIntOrNull()?.takeIf { it > 0 }?.let { "$it-bit" }),
         field("Bitrate", bitrate(s)),
+        field("Size", size(s, file)),
         field("Language", language(s)),
         field("Title", s.title),
     )
@@ -191,9 +195,39 @@ object ProbeDetails {
     }
 
     /** Matroska muxers put the rate in a `BPS` statistics tag instead of `bit_rate`. */
-    private fun bitrate(s: ProbeStream): String? {
-        val bps = s.bitRate?.toLongOrNull() ?: s.tag("BPS")?.toLongOrNull() ?: s.tag("BPS-eng")?.toLongOrNull()
-        return bps?.takeIf { it > 0 }?.let(::formatBitrate)
+    private fun bitrate(s: ProbeStream): String? = bitsPerSecond(s)?.let(::formatBitrate)
+
+    private fun bitsPerSecond(s: ProbeStream): Long? =
+        (s.bitRate?.toLongOrNull() ?: s.tag("BPS")?.toLongOrNull() ?: s.tag("BPS-eng")?.toLongOrNull())?.takeIf { it > 0 }
+
+    /**
+     * "1.2 GiB · 84% of file". Exact when the muxer wrote Matroska's `NUMBER_OF_BYTES` statistics tag,
+     * otherwise estimated (marked "≈") from bitrate × duration.
+     */
+    private fun size(s: ProbeStream, file: ProbeFormat): String? {
+        val exact = (s.tag("NUMBER_OF_BYTES") ?: s.tag("NUMBER_OF_BYTES-eng"))?.toLongOrNull()?.takeIf { it > 0 }
+        val bytes = exact ?: run {
+            val bps = bitsPerSecond(s) ?: return null
+            val seconds = streamSeconds(s) ?: file.durationSec?.takeIf { it.isFinite() && it > 0 } ?: return null
+            (bps * seconds / 8).toLong().takeIf { it > 0 } ?: return null
+        }
+        val amount = (if (exact == null) "≈ " else "") + formatBytes(bytes)
+        val total = file.sizeBytes?.takeIf { it > 0 } ?: return amount
+        val pct = bytes * 100.0 / total
+        val share = if (pct < 1) "<1%" else "${pct.roundToInt()}%"
+        return "$amount · $share of file"
+    }
+
+    /** ffprobe's `duration`, or Matroska's `DURATION` tag ("00:42:10.123000000"). */
+    private fun streamSeconds(s: ProbeStream): Double? {
+        s.duration?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }?.let { return it }
+        val tag = s.tag("DURATION") ?: s.tag("DURATION-eng") ?: return null
+        val parts = tag.split(':')
+        if (parts.size != 3) return null
+        val h = parts[0].toLongOrNull() ?: return null
+        val m = parts[1].toLongOrNull() ?: return null
+        val sec = parts[2].toDoubleOrNull() ?: return null
+        return (h * 3600 + m * 60 + sec).takeIf { it > 0 }
     }
 
     /** "English (eng)", or the bare code when Java does not know it. */

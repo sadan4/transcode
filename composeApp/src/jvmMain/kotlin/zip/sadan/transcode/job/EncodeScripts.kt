@@ -1,6 +1,5 @@
 package zip.sadan.transcode.job
 
-import zip.sadan.transcode.Preset
 import zip.sadan.transcode.machine.ShellQuote
 
 /** What the status script saw in a worker job dir. [progressLines] is the tail of `progress.log`, [stderrLines]
@@ -30,9 +29,9 @@ object EncodeScripts {
     private const val PROGRESS_TAIL = 40
     private val SIGNALS = setOf("0", "TERM", "KILL")
 
-    fun ffmpegArgv(ffmpeg: String, input: String, preset: Preset, output: String, progressFile: String): List<String> =
+    fun ffmpegArgv(ffmpeg: String, input: String, args: List<String>, output: String, progressFile: String): List<String> =
         listOf(ffmpeg, "-nostdin", "-hide_banner", "-y", "-i", input) +
-            preset.args +
+            args +
             listOf("-progress", progressFile, "-nostats", output)
 
     /**

@@ -3,6 +3,7 @@ package zip.sadan.transcode.ui
 import zip.sadan.transcode.Preset
 import zip.sadan.transcode.machine.ShellQuote
 import zip.sadan.transcode.preset.AudioCodec
+import zip.sadan.transcode.preset.AudioSource
 import zip.sadan.transcode.preset.SubtitleMode
 import zip.sadan.transcode.preset.VideoCodec
 
@@ -23,6 +24,7 @@ object PresetForm {
         }.joinToString(", ")
         val audio = if (b.audio == AudioCodec.COPY) "audio copy" else buildList {
             add(b.audio.label)
+            b.audioFrom?.let { from -> add("from " + AudioSource.entries.filter { it in from }.joinToString("/") { it.label }) }
             b.audioBitrateK?.let { add("$it kb/s") }
             if (b.stereoDownmix) add("stereo")
         }.joinToString(" ")

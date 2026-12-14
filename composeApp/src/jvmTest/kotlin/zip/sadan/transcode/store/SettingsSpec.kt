@@ -6,6 +6,7 @@ import java.nio.file.Files
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
 import zip.sadan.transcode.Preset
+import zip.sadan.transcode.job.QueueGroup
 import zip.sadan.transcode.machine.Machine
 
 class SettingsSpec : FunSpec({
@@ -51,6 +52,13 @@ class SettingsSpec : FunSpec({
         val s = SettingsStore(file).settings.value
         s.defaultWorker shouldBe Machine.Remote("box")
         s.startupMachine shouldBe Machine.Local
+    }
+    test("queue order defaults to in progress, review, queue and round trips") {
+        Settings().queueOrder.take(3) shouldBe listOf(QueueGroup.InProgress, QueueGroup.ReadyForReview, QueueGroup.InQueue)
+        val file = tmp().resolve("settings.json")
+        val order = listOf(QueueGroup.InQueue, QueueGroup.Done)
+        SettingsStore(file).update { it.copy(queueOrder = order) }
+        SettingsStore(file).settings.value.queueOrder shouldBe order
     }
     test("unknown machine gets defaults") {
         Settings().machineSettings(Machine.Remote("x")).maxConcurrent shouldBe 1

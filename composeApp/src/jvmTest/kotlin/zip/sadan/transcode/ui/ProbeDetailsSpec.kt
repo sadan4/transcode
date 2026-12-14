@@ -3,6 +3,7 @@ package zip.sadan.transcode.ui
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import zip.sadan.transcode.probe.ProbeFormat
 import zip.sadan.transcode.probe.ProbeParser
 import zip.sadan.transcode.probe.ProbeSideData
 import zip.sadan.transcode.probe.ProbeStream
@@ -81,6 +82,34 @@ class ProbeDetailsSpec : FunSpec({
     test("unknown codec falls back to long name, then upper-cased name") {
         ProbeDetails.codecName(ProbeStream(0, "audio", "wavpack", codecLongName = "WavPack")) shouldBe "WavPack"
         ProbeDetails.codecName(ProbeStream(0, "audio", "wavpack")) shouldBe "WAVPACK"
+    }
+
+    test("track size comes from the matroska byte count, with its share of the file") {
+        val file = ProbeFormat(duration = "100.0", size = "4000000")
+        val v = ProbeStream(0, "video", "h264", tags = mapOf("NUMBER_OF_BYTES-eng" to "3000000", "BPS-eng" to "240000"))
+        ProbeDetails.fields(v, file) shouldContainExactly listOf(
+            Field("Bitrate", "240 kb/s"),
+            Field("Size", "2.9 MiB · 75% of file"),
+        )
+    }
+
+    test("track size is estimated from bitrate and duration when not recorded") {
+        val file = ProbeFormat(duration = "100.0", size = "40000000")
+        val fromStream = ProbeStream(1, "audio", "aac", bitRate = "640000", duration = "50.0")
+        ProbeDetails.fields(fromStream, file) shouldContainExactly listOf(
+            Field("Bitrate", "640 kb/s"),
+            Field("Size", "≈ 3.8 MiB · 10% of file"),
+        )
+        val fromTag = ProbeStream(1, "audio", "aac", bitRate = "640000", tags = mapOf("DURATION" to "00:00:50.000000000"))
+        ProbeDetails.fields(fromTag, file).last() shouldBe Field("Size", "≈ 3.8 MiB · 10% of file")
+        val fromFile = ProbeStream(1, "audio", "aac", bitRate = "320000")
+        ProbeDetails.fields(fromFile, file).last() shouldBe Field("Size", "≈ 3.8 MiB · 10% of file")
+    }
+
+    test("no size without a byte count or a bitrate") {
+        val file = ProbeFormat(duration = "100.0", size = "40000000")
+        ProbeDetails.fields(ProbeStream(1, "audio", "aac", channels = 2), file) shouldContainExactly listOf(Field("Channels", "2 channels"))
+        ProbeDetails.fields(ProbeStream(1, "audio", "aac", bitRate = "320000")).map { it.label } shouldContainExactly listOf("Bitrate")
     }
 
     test("bitrate and sample rate formatting") {

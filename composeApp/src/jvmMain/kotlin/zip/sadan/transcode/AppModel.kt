@@ -47,8 +47,9 @@ class AppModel(
     )
     private val streamServer = StreamServer(registry)
     val player = Player(registry, transfer, streamServer::url)
-    val reviewActions = ReviewActions(jobStore, registry, ffprobe, player, settings)
-    val scheduler = Scheduler(
+    // Through the scheduler: a job with cleanup pending is cleaned up before it leaves the queue.
+    val reviewActions: ReviewActions = ReviewActions(jobStore, registry, ffprobe, player, settings, removeJob = { scheduler.remove(it) })
+    val scheduler: Scheduler = Scheduler(
         store = jobStore,
         executor = jobRunner,
         settings = settings,

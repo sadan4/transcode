@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import zip.sadan.transcode.AppModel
 import zip.sadan.transcode.Preset
+import zip.sadan.transcode.job.QueueGroup
 import zip.sadan.transcode.machine.Capabilities
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineStatus
@@ -342,6 +343,42 @@ private fun GeneralSection(model: AppModel) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Switch(checked = settings.removeReplaced, onCheckedChange = { c -> model.settings.update { it.copy(removeReplaced = c) } })
+        Column {
+            Text("Remove replaced jobs")
+            Text(
+                "Drops a job from the queue once its original is replaced",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    QueueOrderEditor(settings.queueOrder) { next -> model.settings.update { it.copy(queueOrder = next) } }
+}
+
+@Composable
+private fun QueueOrderEditor(order: List<QueueGroup>, onChange: (List<QueueGroup>) -> Unit) {
+    val groups = QueueGroup.normalize(order)
+    fun swap(i: Int, j: Int) = onChange(groups.toMutableList().apply { add(j, removeAt(i)) })
+    Column {
+        Text("Queue order")
+        Text(
+            "Jobs are listed group by group, top group first",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        groups.forEachIndexed { i, g ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled = i > 0, onClick = { swap(i, i - 1) }) { Text("↑") }
+                TextButton(enabled = i < groups.lastIndex, onClick = { swap(i, i + 1) }) { Text("↓") }
+                Text(g.label)
+            }
+        }
+        TextButton(enabled = groups != QueueGroup.DEFAULT_ORDER, onClick = { onChange(QueueGroup.DEFAULT_ORDER) }) {
+            Text("Reset to default")
         }
     }
 }

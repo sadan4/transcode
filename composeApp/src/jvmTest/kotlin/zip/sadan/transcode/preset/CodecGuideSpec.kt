@@ -2,6 +2,7 @@ package zip.sadan.transcode.preset
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -123,4 +124,19 @@ class CodecGuideSpec : FunSpec({
             VideoCodec.entries.filter { it != VideoCodec.COPY }.forEach { c -> CodecGuide.transition(f, c).shouldNotBeNull() }
         }
     }
+
+    test("audio limited to FLAC notes only the FLAC track and says the rest is copied") {
+        val f = SourceFacts(setOf(VideoFact("h264", false, false)), setOf(AudioFact("flac", null, 2), AudioFact("aac", null, 2)), emptySet())
+        val notes = CodecGuide.notes(f, target(av1.copy(audio = AudioCodec.OPUS, audioFrom = setOf(AudioSource.FLAC))), setOf("mkv")).texts()
+        notes.any { it.startsWith("FLAC → Opus") } shouldBe true
+        notes.none { it.startsWith("AAC → Opus") } shouldBe true
+        notes shouldContain "AAC audio is copied unchanged."
+    }
+
+    test("audio limited to a codec no file has: container fit is not flagged") {
+        val notes = CodecGuide.notes(facts(), target(av1.copy(audio = AudioCodec.OPUS, audioFrom = setOf(AudioSource.FLAC))), setOf("mov"))
+        notes.texts() shouldContain "No audio track matches the preset's source codecs, so all audio is copied."
+        notes.warnings().none { it.contains("Opus audio") } shouldBe true
+    }
 })
+

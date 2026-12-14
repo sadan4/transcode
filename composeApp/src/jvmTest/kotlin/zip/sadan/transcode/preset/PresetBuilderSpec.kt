@@ -93,4 +93,40 @@ class PresetBuilderSpec : FunSpec({
         PresetBuilder().copy(maxHeight = 10).validate() shouldContainKey Field.MAX_HEIGHT
         PresetBuilder().copy(audio = AudioCodec.AAC, audioBitrateK = 5).validate() shouldContainKey Field.AUDIO_BITRATE
     }
+
+    test("audio limited to FLAC converts only the FLAC tracks of the file, by audio index") {
+        val b = PresetBuilder(video = VideoCodec.COPY, audio = AudioCodec.OPUS, audioBitrateK = 128, stereoDownmix = true, audioFrom = setOf(AudioSource.FLAC))
+        b.toArgs(listOf("aac", "flac", "flac")) shouldBe maps + listOf(
+            "-c:v", "copy",
+            "-c:a", "copy",
+            "-c:a:1", "libopus", "-b:a:1", "128k", "-ac:a:1", "2",
+            "-c:a:2", "libopus", "-b:a:2", "128k", "-ac:a:2", "2",
+            "-c:s", "copy",
+        )
+    }
+
+    test("audio limited to a codec the file lacks, or with unknown tracks, copies all audio") {
+        val b = PresetBuilder(video = VideoCodec.COPY, audio = AudioCodec.OPUS, audioFrom = setOf(AudioSource.FLAC))
+        val copyAll = maps + listOf("-c:v", "copy", "-c:a", "copy", "-c:s", "copy")
+        b.toArgs(listOf("aac", null)) shouldBe copyAll
+        b.toArgs() shouldBe copyAll
+    }
+
+    test("PCM matches every pcm_ variant") {
+        AudioSource.PCM.matches("pcm_s24le") shouldBe true
+        AudioSource.PCM.matches("flac") shouldBe false
+        AudioSource.TRUEHD.matches("truehd") shouldBe true
+        AudioSource.FLAC.matches(null) shouldBe false
+    }
+
+    test("audio filter is ignored when audio is copied") {
+        val b = PresetBuilder(audio = AudioCodec.COPY, audioFrom = setOf(AudioSource.FLAC))
+        b.audioPerFile shouldBe false
+        b.toArgs(listOf("flac")) shouldBe PresetBuilder().toArgs()
+    }
+
+    test("validate wants at least one source codec") {
+        PresetBuilder(audio = AudioCodec.OPUS, audioFrom = emptySet()).validate() shouldContainKey Field.AUDIO_FROM
+        PresetBuilder(audio = AudioCodec.OPUS, audioFrom = setOf(AudioSource.FLAC)).validate().shouldBeEmpty()
+    }
 })

@@ -15,6 +15,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -43,9 +44,11 @@ import kotlin.math.roundToInt
 import zip.sadan.transcode.Preset
 import zip.sadan.transcode.machine.ShellQuote
 import zip.sadan.transcode.preset.AudioCodec
+import zip.sadan.transcode.preset.AudioSource
 import zip.sadan.transcode.preset.BitDepth
 import zip.sadan.transcode.preset.CodecGuide
 import zip.sadan.transcode.preset.CodecInfo
+import zip.sadan.transcode.preset.Field
 import zip.sadan.transcode.preset.PresetBuilder
 import zip.sadan.transcode.preset.Severity
 import zip.sadan.transcode.preset.SourceFamily
@@ -226,6 +229,26 @@ private fun BuilderFields(b: PresetBuilder, machineEncoders: List<Pair<String, S
             Switch(checked = b.stereoDownmix, onCheckedChange = { onChange(b.copy(stereoDownmix = it)) })
             Text("Downmix to stereo")
         }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Switch(
+                checked = b.audioFrom != null,
+                onCheckedChange = { on -> onChange(b.copy(audioFrom = if (on) setOf(AudioSource.FLAC) else null)) },
+            )
+            Text("Only convert some source codecs")
+        }
+        b.audioFrom?.let { from ->
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                AudioSource.entries.forEach { src ->
+                    FilterChip(
+                        selected = src in from,
+                        onClick = { onChange(b.copy(audioFrom = if (src in from) from - src else from + src)) },
+                        label = { Text(src.label) },
+                    )
+                }
+            }
+            b.validate()[Field.AUDIO_FROM]?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                ?: Hint("Tracks in the picked codecs are converted to ${b.audio.label}; every other audio track is copied as is. Each file's tracks are checked when its job starts.")
+        }
     }
 
     HorizontalDivider()
@@ -245,6 +268,15 @@ private fun BuilderFields(b: PresetBuilder, machineEncoders: List<Pair<String, S
     ) { v -> PresetForm.parseArgs(v).onSuccess { onChange(b.copy(extraArgs = it)) } }
 
     Text("Resulting ffmpeg args", style = MaterialTheme.typography.labelLarge)
+    if (b.audioPerFile) {
+        val example = buildList {
+            add("-c:a:N")
+            add(b.audio.encoder)
+            b.audioBitrateK?.let { addAll(listOf("-b:a:N", "${it}k")) }
+            if (b.stereoDownmix) addAll(listOf("-ac:a:N", "2"))
+        }
+        Hint("Plus, for each matching audio track N of the file: ${example.joinToString(" ")}")
+    }
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
         SelectionContainer {
             Text(

@@ -9,12 +9,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,9 +36,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,17 +75,50 @@ fun BrowserScreen(state: BrowserState, ffprobe: Ffprobe, modifier: Modifier = Mo
             .onFailure { probe = ProbeState.Failed(f.name, it.message ?: it.toString()) }
     }
 
-    Row(modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f).fillMaxSize()) {
-            PathBar(state)
-            FileList(state, Modifier.weight(1f))
-            HorizontalDivider()
-            BottomBar(state, onTranscode)
+    val transcode by rememberUpdatedState(onTranscode)
+    // Movable so the list keeps its scroll position and the path field its text when the layout switches.
+    val browser = remember(state) {
+        movableContentOf { m: Modifier ->
+            Column(m) {
+                PathBar(state)
+                FileList(state, Modifier.weight(1f))
+                HorizontalDivider()
+                BottomBar(state) { transcode(it) }
+            }
         }
-        VerticalDivider()
-        InfoPanel(probe, Modifier.width(380.dp).fillMaxSize())
+    }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        // Beside the list the panel gets a share of the width; when that would starve the list it moves below it.
+        if (maxWidth >= SideBySideMinWidth) {
+            val infoWidth = (maxWidth * 0.38f).coerceAtMost(380.dp)
+            Row(Modifier.fillMaxSize()) {
+                browser(Modifier.weight(1f).fillMaxHeight())
+                VerticalDivider()
+                InfoPanel(probe, Modifier.width(infoWidth).fillMaxHeight())
+            }
+        } else {
+            // Stacked, the panel only gets height the list can spare. The empty placeholder isn't worth any.
+            val infoHeight = minOf(maxHeight * 0.45f, maxHeight - BrowserMinHeight)
+            val showInfo = probe != ProbeState.Idle && infoHeight >= InfoMinHeight
+            Column(Modifier.fillMaxSize()) {
+                browser(Modifier.weight(1f).fillMaxWidth())
+                if (showInfo) {
+                    HorizontalDivider()
+                    InfoPanel(probe, Modifier.height(infoHeight).fillMaxWidth())
+                }
+            }
+        }
     }
 }
+
+private val SideBySideMinWidth = 720.dp
+/** Path bar, sort header and bottom bar plus a few rows of files. */
+private val BrowserMinHeight = 380.dp
+private val InfoMinHeight = 180.dp
+/** Below this the path bar's filter toggles move to their own line so the path field keeps its width. */
+private val PathBarInlineMinWidth = 560.dp
+/** Below this the file list drops its Modified column so names stay readable. */
+private val ModifiedColumnMinWidth = 440.dp
 
 @Composable
 private fun PathBar(state: BrowserState) {
@@ -89,21 +126,36 @@ private fun PathBar(state: BrowserState) {
     val showAll by state.showAllFlow.collectAsState()
     val showHidden by state.showHiddenFlow.collectAsState()
     var field by remember(dir) { mutableStateOf(TextFieldValue(dir, TextRange(dir.length))) }
-    Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = state::up) { Text("↑ Up") }
-        TextButton(onClick = state::refresh) { Text("↻ Refresh") }
-        PathField(
-            value = field,
-            onValueChange = { field = it },
-            complete = state::completion,
-            completionKey = showHidden,
-            onEnter = { state.open(field.text) },
-            modifier = Modifier.weight(1f),
-        )
-        Checkbox(showAll, { state.showAll = it })
-        Text("All files")
-        Checkbox(showHidden, { state.showHidden = it })
-        Text("Hidden files")
+    val filters = @Composable {
+        LabeledCheckbox("All files", showAll) { state.showAll = it }
+        LabeledCheckbox("Hidden files", showHidden) { state.showHidden = it }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
+        val inline = maxWidth >= PathBarInlineMinWidth
+        Column {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = state::up) { Text("↑ Up", maxLines = 1) }
+                TextButton(onClick = state::refresh) { Text("↻ Refresh", maxLines = 1) }
+                PathField(
+                    value = field,
+                    onValueChange = { field = it },
+                    complete = state::completion,
+                    completionKey = showHidden,
+                    onEnter = { state.open(field.text) },
+                    modifier = Modifier.weight(1f),
+                )
+                if (inline) filters()
+            }
+            if (!inline) Row(verticalAlignment = Alignment.CenterVertically) { filters() }
+        }
+    }
+}
+
+@Composable
+private fun LabeledCheckbox(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, onChange)
+        Text(label, maxLines = 1, softWrap = false)
     }
 }
 
@@ -121,50 +173,54 @@ private fun FileList(state: BrowserState, modifier: Modifier) {
     val windowInfo = LocalWindowInfo.current
     val shift = { windowInfo.keyboardModifiers.isShiftPressed }
 
-    Column(modifier.fillMaxWidth()) {
-        when {
-            error != null -> Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
-            loading && entries.isEmpty() -> Text("Loading…", modifier = Modifier.padding(12.dp))
-            entries.isEmpty() -> Text("Empty", modifier = Modifier.padding(12.dp))
-        }
-        val listed = remember(entries, selected) { state.listedSelection() }
-        SortHeader(sort, state::sortBy, listed, enabled = entries.any { !it.isDir }, onToggleAll = state::toggleAllListed)
-        HorizontalDivider()
-        val listState = rememberLazyListState()
-        Row(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = listState) {
-                items(entries, key = { it.path }) { e ->
-                    val row = @Composable {
-                        FileRow(
-                            e,
-                            sizeText = sizeText(e, dirSizes, sort.key == BrowserState.SortKey.Size),
-                            isSelected = e.path in selected,
-                            isFocused = focused?.path == e.path,
-                            onToggle = { if (shift()) state.toggleRange(e.path) else state.toggle(e.path) },
-                            modifier = Modifier.combinedClickable(
-                                onDoubleClick = { if (e.isDir) state.open(e.path) },
-                                onClick = {
-                                    if (shift()) state.toggleRange(e.path)
-                                    state.focus(e)
-                                },
-                            ),
-                        )
-                    }
-                    if (e.isDir) {
-                        ContextMenuArea(items = {
-                            listOf(ContextMenuItem("Select all videos recursively") { scope.launch { state.selectRecursive(e.path) } })
-                        }) { row() }
-                    } else {
-                        row()
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val showModified = maxWidth >= ModifiedColumnMinWidth
+        Column(Modifier.fillMaxSize()) {
+            when {
+                error != null -> Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
+                loading && entries.isEmpty() -> Text("Loading…", modifier = Modifier.padding(12.dp))
+                entries.isEmpty() -> Text("Empty", modifier = Modifier.padding(12.dp))
+            }
+            val listed = remember(entries, selected) { state.listedSelection() }
+            SortHeader(sort, state::sortBy, listed, enabled = entries.any { !it.isDir }, showModified, onToggleAll = state::toggleAllListed)
+            HorizontalDivider()
+            val listState = rememberLazyListState()
+            Row(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = listState) {
+                    items(entries, key = { it.path }) { e ->
+                        val row = @Composable {
+                            FileRow(
+                                e,
+                                sizeText = sizeText(e, dirSizes, sort.key == BrowserState.SortKey.Size),
+                                isSelected = e.path in selected,
+                                isFocused = focused?.path == e.path,
+                                showModified = showModified,
+                                onToggle = { if (shift()) state.toggleRange(e.path) else state.toggle(e.path) },
+                                modifier = Modifier.combinedClickable(
+                                    onDoubleClick = { if (e.isDir) state.open(e.path) },
+                                    onClick = {
+                                        if (shift()) state.toggleRange(e.path)
+                                        state.focus(e)
+                                    },
+                                ),
+                            )
+                        }
+                        if (e.isDir) {
+                            ContextMenuArea(items = {
+                                listOf(ContextMenuItem("Select all videos recursively") { scope.launch { state.selectRecursive(e.path) } })
+                            }) { row() }
+                        } else {
+                            row()
+                        }
                     }
                 }
+                // The track is painted so the bar stays visible even when the list fits and there is no thumb.
+                VerticalScrollbar(
+                    rememberScrollbarAdapter(listState),
+                    Modifier.fillMaxHeight().background(MaterialTheme.colorScheme.surfaceVariant),
+                    style = scrollbarStyle(),
+                )
             }
-            // The track is painted so the bar stays visible even when the list fits and there is no thumb.
-            VerticalScrollbar(
-                rememberScrollbarAdapter(listState),
-                Modifier.fillMaxHeight().background(MaterialTheme.colorScheme.surfaceVariant),
-                style = scrollbarStyle(),
-            )
         }
     }
 }
@@ -182,7 +238,15 @@ private fun scrollbarStyle() = ScrollbarStyle(
 )
 
 @Composable
-private fun FileRow(e: FileEntry, sizeText: String, isSelected: Boolean, isFocused: Boolean, onToggle: () -> Unit, modifier: Modifier) {
+private fun FileRow(
+    e: FileEntry,
+    sizeText: String,
+    isSelected: Boolean,
+    isFocused: Boolean,
+    showModified: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier,
+) {
     val bg = if (isFocused) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
     Row(
         modifier.fillMaxWidth().background(bg).padding(horizontal = 8.dp),
@@ -196,7 +260,7 @@ private fun FileRow(e: FileEntry, sizeText: String, isSelected: Boolean, isFocus
         }
         Text(if (e.isDir) "📁 ${e.name}" else e.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(sizeText, Modifier.width(80.dp), style = MaterialTheme.typography.bodySmall)
-        Text(formatMtime(e.mtimeMs), Modifier.width(120.dp), style = MaterialTheme.typography.bodySmall)
+        if (showModified) Text(formatMtime(e.mtimeMs), Modifier.width(120.dp), style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -214,6 +278,7 @@ private fun SortHeader(
     onSort: (BrowserState.SortKey) -> Unit,
     listed: ToggleableState,
     enabled: Boolean,
+    showModified: Boolean,
     onToggleAll: () -> Unit,
 ) {
     @Composable
@@ -235,7 +300,7 @@ private fun SortHeader(
         TriStateCheckbox(listed, onToggleAll, enabled = enabled)
         Header("Name", BrowserState.SortKey.Name, Modifier.weight(1f))
         Header("Size", BrowserState.SortKey.Size, Modifier.width(80.dp))
-        Header("Modified", BrowserState.SortKey.Modified, Modifier.width(120.dp))
+        if (showModified) Header("Modified", BrowserState.SortKey.Modified, Modifier.width(120.dp))
     }
 }
 
@@ -244,10 +309,10 @@ private fun BottomBar(state: BrowserState, onTranscode: (BrowserState) -> Unit) 
     val selected by state.selected.collectAsState()
     val busy by state.busy.collectAsState()
     Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("${selected.size} selected", Modifier.weight(1f))
-        if (busy) Text("Scanning\u2026")
-        TextButton(onClick = state::selectAllVideos) { Text("Select all videos") }
-        TextButton(onClick = state::clearSelection, enabled = selected.isNotEmpty()) { Text("Clear") }
-        Button(onClick = { onTranscode(state) }, enabled = selected.isNotEmpty() && !busy) { Text("Transcode…") }
+        Text("${selected.size} selected", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (busy) Text("Scanning\u2026", maxLines = 1, softWrap = false)
+        TextButton(onClick = state::selectAllVideos) { Text("Select all videos", maxLines = 1, softWrap = false) }
+        TextButton(onClick = state::clearSelection, enabled = selected.isNotEmpty()) { Text("Clear", maxLines = 1, softWrap = false) }
+        Button(onClick = { onTranscode(state) }, enabled = selected.isNotEmpty() && !busy) { Text("Transcode…", maxLines = 1, softWrap = false) }
     }
 }

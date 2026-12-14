@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -108,18 +109,22 @@ fun App(model: AppModel) {
                 }
                 TextButton(onClick = { showSettings = true }) { Text("⚙") }
             }
-            Row(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxHeight()) {
-                    MachineTab(
-                        model,
-                        selected,
-                        statuses[selected.id],
-                        openForm
-                    )
-                }
-                if (showQueue) {
-                    VerticalDivider()
-                    QueueScreen(model, Modifier.width(480.dp))
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                // A fixed-width queue would leave the browser almost no room in a small window.
+                val queueWidth = (maxWidth * 0.4f).coerceIn(260.dp, 480.dp)
+                Row(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        MachineTab(
+                            model,
+                            selected,
+                            statuses[selected.id],
+                            openForm
+                        )
+                    }
+                    if (showQueue) {
+                        VerticalDivider()
+                        QueueScreen(model, Modifier.width(queueWidth))
+                    }
                 }
             }
         }

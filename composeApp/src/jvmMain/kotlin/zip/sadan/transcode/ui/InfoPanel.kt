@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import zip.sadan.transcode.probe.ProbeFormat
 import zip.sadan.transcode.probe.ProbeResult
 import zip.sadan.transcode.probe.ProbeStream
 
@@ -107,7 +108,7 @@ private fun Details(probe: ProbeResult) {
         }
         probe.streams.groupBy(ProbeDetails::kindOf).entries.sortedBy { it.key.ordinal }.forEach { (kind, streams) ->
             Section(kind.heading) {
-                streams.forEach { StreamCard(it) }
+                streams.forEach { StreamCard(it, probe.format) }
             }
         }
     }
@@ -134,7 +135,7 @@ private fun Card(content: @Composable () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StreamCard(s: ProbeStream) {
+private fun StreamCard(s: ProbeStream, file: ProbeFormat) {
     Card {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(ProbeDetails.headline(s), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
@@ -146,7 +147,7 @@ private fun StreamCard(s: ProbeStream) {
                 flags.forEach { Flag(it) }
             }
         }
-        FieldList(ProbeDetails.fields(s))
+        FieldList(ProbeDetails.fields(s, file))
     }
 }
 

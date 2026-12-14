@@ -5,7 +5,6 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldStartWith
 import io.kotest.matchers.types.shouldBeInstanceOf
-import zip.sadan.transcode.Preset
 import zip.sadan.transcode.machine.LocalRunner
 import java.io.File
 
@@ -15,8 +14,7 @@ class EncodeScriptsSpec : FunSpec({
     fun freshDir() = File(root, java.util.UUID.randomUUID().toString()).apply { mkdirs() }
 
     test("ffmpegArgv is the exact list") {
-        val preset = Preset("p", listOf("-map", "0", "-c:v", "libx264"))
-        EncodeScripts.ffmpegArgv("/bin/ffmpeg", "/in/a b.mkv", preset, "/out/o.mkv", "/j/progress.log") shouldBe listOf(
+        EncodeScripts.ffmpegArgv("/bin/ffmpeg", "/in/a b.mkv", listOf("-map", "0", "-c:v", "libx264"), "/out/o.mkv", "/j/progress.log") shouldBe listOf(
             "/bin/ffmpeg", "-nostdin", "-hide_banner", "-y", "-i", "/in/a b.mkv",
             "-map", "0", "-c:v", "libx264",
             "-progress", "/j/progress.log", "-nostats", "/out/o.mkv",

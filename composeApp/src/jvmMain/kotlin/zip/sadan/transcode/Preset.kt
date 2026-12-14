@@ -2,19 +2,30 @@ package zip.sadan.transcode
 
 import kotlinx.serialization.Serializable
 import zip.sadan.transcode.preset.PresetBuilder
+import zip.sadan.transcode.probe.ProbeResult
 
 /**
- * [args] are always the ffmpeg arguments used for encoding. When [builder] is set they are generated from it
- * (see [fromBuilder]); when null the preset is "custom" and [args] are edited directly.
+ * [args] are the ffmpeg arguments used for encoding. When [builder] is set they are generated from it
+ * (see [fromBuilder]); when null the preset is "custom" and [args] are edited directly. A builder whose audio depends
+ * on the input ([PresetBuilder.audioPerFile]) is resolved per file by [argsFor].
  */
 @Serializable
 data class Preset(val name: String, val args: List<String>, val builder: PresetBuilder? = null) {
-    /** Encoder names given to codec flags (`-c:v`, `-codec:a:1`, `-vcodec`, ...), excluding `copy`. */
+    /**
+     * Encoder names given to codec flags (`-c:v`, `-codec:a:1`, `-vcodec`, ...), excluding `copy`, plus the audio
+     * encoder of a per-file builder, which [args] leave out.
+     */
     fun requiredEncoders(): Set<String> =
         args.zipWithNext()
             .filter { (flag, value) -> CODEC_FLAG.matches(flag) && value != "copy" }
             .map { it.second }
-            .toSet()
+            .toSet() + setOfNotNull(builder?.takeIf { it.audioPerFile }?.audio?.encoder)
+
+    /** The args to encode [probe]'s file with. */
+    fun argsFor(probe: ProbeResult): List<String> {
+        val b = builder?.takeIf { it.audioPerFile } ?: return args
+        return b.toArgs(probe.streams.filter { it.codecType == "audio" }.map { it.codecName })
+    }
 
     companion object {
         fun fromBuilder(name: String, builder: PresetBuilder) = Preset(name, builder.toArgs(), builder)

@@ -48,6 +48,8 @@ data class Job(
     /** stderr tail, max [MAX_LOG_LINES]. */
     val log: List<String> = emptyList(),
     val inputDurationSec: Double? = null,
+    /** ffmpeg args for this input, resolved from [preset] at stage-in (see [Preset.argsFor]). */
+    val encodeArgs: List<String>? = null,
     /** Source file size in bytes; the worker needs twice this free to start. */
     val inputSize: Long = 0,
     /** ffmpeg pid on the worker while a detached encode runs. */

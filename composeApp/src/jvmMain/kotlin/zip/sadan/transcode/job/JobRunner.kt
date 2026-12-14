@@ -150,7 +150,7 @@ class JobRunner(
         t.save(
             job.copy(
                 state = JobState.StagingIn, workerJobDir = jobDir, hopDir = if (usesHop) hopDirFor(job.id) else null,
-                partialOutput = null, error = null, log = emptyList(), inputDurationSec = null, encodePid = null,
+                partialOutput = null, error = null, log = emptyList(), inputDurationSec = null, encodeArgs = null, encodePid = null,
                 cleanupPending = false, finishedAt = null, finalMoveStarted = false, reviewCopy = null, reviewInput = null,
             ),
         )
@@ -160,7 +160,7 @@ class JobRunner(
         if (!mkdir.ok) throw Failure("cannot create $jobDir: ${mkdir.stderr.trim()}")
 
         val probe = ffprobe.probe(job.source).getOrElse { throw Failure("probe failed: ${it.message}") }
-        t.save(t.job.copy(inputDurationSec = probe.format.durationSec))
+        t.save(t.job.copy(inputDurationSec = probe.format.durationSec, encodeArgs = job.preset.argsFor(probe)))
 
         val staged = stagedInput(jobDir, job) ?: return
         try {
@@ -179,7 +179,7 @@ class JobRunner(
         val argv = EncodeScripts.ffmpegArgv(
             ffmpeg = settings.settings.value.machineSettings(worker).ffmpeg,
             input = input,
-            preset = job.preset,
+            args = job.encodeArgs ?: job.preset.args,
             output = workerOutput(jobDir, job),
             progressFile = PosixPath.join(jobDir, "progress.log"),
         )
