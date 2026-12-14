@@ -11,6 +11,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import zip.sadan.transcode.machine.CommandRunner
+import zip.sadan.transcode.machine.run
 
 data class FileEntry(
     val name: String,
@@ -36,9 +37,9 @@ interface FileLister {
 
 private val listOrder = compareBy<FileEntry>({ !it.isDir }, { it.name.lowercase() }, { it.name })
 
-private fun List<FileEntry>.sortedForList() = sortedWith(listOrder)
+internal fun List<FileEntry>.sortedForList() = sortedWith(listOrder)
 
-private fun List<FileEntry>.matching(extensions: Set<String>) = filter {
+internal fun List<FileEntry>.matching(extensions: Set<String>) = filter {
     PosixPath.extension(it.name) in extensions
 }
     .sortedBy { it.path }

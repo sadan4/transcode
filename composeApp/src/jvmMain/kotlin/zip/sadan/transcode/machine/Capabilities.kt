@@ -18,10 +18,18 @@ data class Capabilities(
      * Holds only the ones this machine needs (see [script]).
      */
     val tools: Map<String, Boolean> = emptyMap(),
+    val os: RemoteOs = RemoteOs.Posix,
+    /** `uname -s` from the POSIX probe; null from the Windows one. */
+    val uname: String? = null,
 ) {
-    /** Absolute paths stay; `~` / `~/x` expand to [home]; anything else is relative to [home]. */
+    /**
+     * Absolute paths stay; `~` / `~/x` expand to [home]; anything else is relative to [home]. On
+     * Windows, `\\` in [path] count as `/`.
+     */
     fun resolve(path: String): String =
-        PosixPath.expandHome(path, home).let { if (it.startsWith("/")) it else "$home/$it" }
+        PosixPath.expandHome(PosixPath.normalize(path, os == RemoteOs.Windows), home).let {
+            if (PosixPath.isAbsolute(it)) it else PosixPath.join(home, it)
+        }
 
     /** Required tools that were not found; [OPTIONAL_TOOLS] are left out. */
     val missingTools: List<String>
@@ -79,6 +87,7 @@ data class Capabilities(
             val tools = CORE_TOOLS + OPTIONAL_TOOLS + if (local) LOCAL_TOOLS else REMOTE_TOOLS
             return buildList {
                     add("echo \"HOME=\$HOME\"")
+                    add("echo \"UNAME=\$(uname -s 2>/dev/null)\"")
                     add(
                         "if command -v $ffmpeg >/dev/null 2>&1; then echo FFMPEG=1; else echo FFMPEG=0; fi",
                     )
@@ -106,7 +115,7 @@ data class Capabilities(
         }
 
         fun parse(output: String): Capabilities {
-            val lines = output.lines()
+            val lines = output.lines().map { it.trimEnd('\r') }
             val marker = lines.indexOf("ENCODERS")
             val head = if (marker >= 0) lines.subList(0, marker) else lines
             val tail = if (marker >= 0) lines.subList(marker + 1, lines.size) else emptyList()
@@ -128,6 +137,8 @@ data class Capabilities(
                 gnuFind = kv["GNUFIND"] == "1",
                 encoders = parseEncoders(tail.joinToString("\n")),
                 cpus = kv["CPUS"]?.trim()?.toIntOrNull()?.takeIf { it > 0 },
+                os = if (kv["OS"]?.trim() == "windows") RemoteOs.Windows else RemoteOs.Posix,
+                uname = kv["UNAME"]?.trim()?.takeIf { it.isNotEmpty() },
                 tools =
                     kv.filterKeys { it.startsWith(TOOL) }
                         .entries

@@ -5,12 +5,23 @@ data class CommandResult(val exitCode: Int, val stdout: String, val stderr: Stri
         get() = exitCode == 0
 }
 
+/** A command for a [CommandRunner]: an argv, plus one line written to its stdin when set. */
+data class Cmd(val argv: List<String>, val stdin: String? = null)
+
 interface CommandRunner {
     val machine: Machine
 
-    /** Runs to completion with stdin closed immediately. */
-    suspend fun run(args: List<String>): CommandResult
+    /** Runs to completion; stdin gets [Cmd.stdin] (if any) and is then closed. */
+    suspend fun run(cmd: Cmd): CommandResult
 
-    /** Starts the process with stdin left open. */
-    fun start(args: List<String>): RunningProcess
+    /** Starts the process; stdin gets [Cmd.stdin] (if any) and is left open. */
+    fun start(cmd: Cmd): RunningProcess
 }
+
+/**
+ * Extensions rather than interface defaults, so a wrapper that delegates with `by` and overrides
+ * [CommandRunner.run] sees these calls too.
+ */
+suspend fun CommandRunner.run(args: List<String>): CommandResult = run(Cmd(args))
+
+fun CommandRunner.start(args: List<String>): RunningProcess = start(Cmd(args))

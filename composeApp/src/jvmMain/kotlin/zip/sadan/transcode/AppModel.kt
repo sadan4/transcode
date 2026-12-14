@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import zip.sadan.transcode.fs.FileLister
 import zip.sadan.transcode.fs.LocalFileLister
 import zip.sadan.transcode.fs.RemoteFileLister
+import zip.sadan.transcode.fs.WindowsFileLister
 import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobRunner
 import zip.sadan.transcode.job.PerfStats
@@ -22,6 +23,8 @@ import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.machine.MachineService
 import zip.sadan.transcode.machine.MachineStatus
+import zip.sadan.transcode.machine.RemoteOs
+import zip.sadan.transcode.machine.run
 import zip.sadan.transcode.probe.Ffprobe
 import zip.sadan.transcode.review.Player
 import zip.sadan.transcode.review.ReviewActions
@@ -144,6 +147,7 @@ class AppModel(
         val caps = machineService.capabilities(m) ?: return null
         return DiskFree.freeBytes(
             registry.runner(m),
+            registry.commands(m),
             caps.resolve(settings.settings.value.machineSettings(m).tempDir),
         )
     }
@@ -161,17 +165,7 @@ class AppModel(
     /** Which of [paths] exist on [machine]; the paths are passed as argv only. */
     suspend fun existingPaths(machine: Machine, paths: List<String>): Set<String> {
         if (paths.isEmpty()) return emptySet()
-        val r =
-            registry
-                .runner(machine)
-                .run(
-                    listOf(
-                        "sh",
-                        "-c",
-                        "for f; do [ -e \"\$f\" ] && printf '%s\\0' \"\$f\"; done; exit 0",
-                        "sh",
-                    ) + paths,
-                )
+        val r = registry.runner(machine).run(registry.commands(machine).existingPaths(paths))
         check(r.ok) { r.stderr.trim().ifEmpty { "existence check exited with ${r.exitCode}" } }
         return r.stdout.split('\u0000').filter { it.isNotEmpty() }.toSet()
     }
@@ -190,7 +184,13 @@ class AppModel(
                             }
                             .home
                 }
-            BrowserState(machine, lister(machine), scope, initialDir) {
+            BrowserState(
+                machine,
+                lister(machine),
+                scope,
+                initialDir,
+                windows = machineService.capabilities(machine)?.os == RemoteOs.Windows,
+            ) {
                 settings.settings.value.videoExtensions.map { it.lowercase() }.toSet()
             }
         }
@@ -198,13 +198,13 @@ class AppModel(
     fun lister(machine: Machine): FileLister =
         when (machine) {
             Machine.Local -> LocalFileLister()
-            is Machine.Remote ->
-                RemoteFileLister(
-                    registry.runner(machine),
+            is Machine.Remote -> {
+                val caps =
                     checkNotNull(machineService.capabilities(machine)) {
-                            "${machine.id} is not online"
-                        }
-                        .gnuFind,
-                )
+                        "${machine.id} is not online"
+                    }
+                if (caps.os == RemoteOs.Windows) WindowsFileLister(registry.runner(machine))
+                else RemoteFileLister(registry.runner(machine), caps.gnuFind)
+            }
         }
 }

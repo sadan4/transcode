@@ -13,17 +13,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import zip.sadan.transcode.machine.Capabilities
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
+import zip.sadan.transcode.machine.WindowsCommands
+import zip.sadan.transcode.machine.run
+import zip.sadan.transcode.store.MachineSettings
 
 private val sshHost: String? = System.getenv("TRANSCODE_SSH_TEST_HOST")
+private val windowsHost: String? = System.getenv("TRANSCODE_SSH_WINDOWS_TEST_HOST")
 
 private fun sha256(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
 class TransferSpec :
     FunSpec({
+        test("remoteSpec gives a Windows drive path the SFTP form /C:/…") {
+            Transfer.remoteSpec("w", "C:/x y/a.mkv") shouldBe "w:/C:/x y/a.mkv"
+            Transfer.remoteSpec("box", "/m/a.mkv") shouldBe "box:/m/a.mkv"
+            Transfer.remoteSpec("box", "rel/a.mkv") shouldBe "box:rel/a.mkv"
+        }
+
         test("parseRsyncProgress reads the percentage") {
             Transfer.parseRsyncProgress("    32,768  45%   1.02MB/s    0:00:01") shouldBe 0.45
             Transfer.parseRsyncProgress("sending incremental file list") shouldBe null
@@ -212,6 +223,39 @@ class TransferSpec :
             } finally {
                 registry.runner(host).run(listOf("rm", "-rf", "--", remoteDir))
                 dir.toFile().deleteRecursively()
+            }
+        }
+
+        test("Windows remote transfers (scp over SFTP) keep the SHA-256").config(
+            enabledIf = { windowsHost != null },
+        ) {
+            val host = Machine.Remote(windowsHost!!)
+            val dir = Files.createTempDirectory("transfer-win")
+            val ctl = Files.createTempDirectory("tw")
+            val registry = MachineRegistry(ctl)
+            val runner = registry.runner(host)
+            val probe = runner.run(WindowsCommands.capabilityProbe(MachineSettings(host)))
+            check(probe.ok) { probe.stderr }
+            val caps = Capabilities.parse(probe.stdout)
+            registry.setOs(host, caps.os)
+            val remoteDir = caps.resolve(".cache/transcode/transfer-test-${UUID.randomUUID()}")
+            try {
+                val transfer = Transfer(registry, { false }, { dir.resolve("hop-$it").toString() })
+                val bytes = ByteArray(1024 * 1024).also { java.util.Random(7).nextBytes(it) }
+                val local = dir.resolve("src.bin")
+                Files.write(local, bytes)
+
+                val r1 = Location(host, "$remoteDir/up/it's a \$test [1].bin")
+                transfer.copy("j", Location(Machine.Local, local.toString()), r1, onProgress = {})
+                val r2 = Location(host, "$remoteDir/same/copy.bin")
+                transfer.copy("j", r1, r2, onProgress = {})
+                val back = dir.resolve("down/back.bin")
+                transfer.copy("j", r2, Location(Machine.Local, back.toString()), onProgress = {})
+                sha256(Files.readAllBytes(back)) shouldBe sha256(bytes)
+            } finally {
+                runner.run(WindowsCommands.removeTree(remoteDir))
+                dir.toFile().deleteRecursively()
+                ctl.toFile().deleteRecursively()
             }
         }
     })

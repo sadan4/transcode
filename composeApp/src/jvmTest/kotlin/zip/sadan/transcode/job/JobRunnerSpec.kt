@@ -1,5 +1,6 @@
 package zip.sadan.transcode.job
 
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -25,14 +26,19 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import zip.sadan.transcode.Preset
 import zip.sadan.transcode.machine.Capabilities
+import zip.sadan.transcode.machine.Cmd
 import zip.sadan.transcode.machine.CommandResult
 import zip.sadan.transcode.machine.CommandRunner
 import zip.sadan.transcode.machine.LocalRunner
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
+import zip.sadan.transcode.machine.RemoteCommands
+import zip.sadan.transcode.machine.RemoteOs
 import zip.sadan.transcode.machine.RunningProcess
 import zip.sadan.transcode.machine.SshRunner
+import zip.sadan.transcode.machine.run
+import zip.sadan.transcode.machine.start
 import zip.sadan.transcode.preset.AudioCodec
 import zip.sadan.transcode.preset.AudioSource
 import zip.sadan.transcode.preset.PresetBuilder
@@ -43,6 +49,11 @@ import zip.sadan.transcode.store.MachineSettings
 import zip.sadan.transcode.store.SettingsStore
 
 private val sshHost: String? = System.getenv("TRANSCODE_SSH_TEST_HOST")
+
+/** A Windows OpenSSH host (PowerShell, ffmpeg with libx264 on PATH). */
+private val windowsHost: String? = System.getenv("TRANSCODE_SSH_WINDOWS_TEST_HOST")
+
+private val REMOTE_HOSTS = listOf(sshHost to RemoteOs.Posix, windowsHost to RemoteOs.Windows)
 
 /** Relative to the remote \$HOME; removed after the spec. */
 private val REMOTE_TEMP = ".cache/transcode-test-${UUID.randomUUID()}"
@@ -121,9 +132,9 @@ private class SeamRunner(
     override val machine: Machine
         get() = delegate.machine
 
-    override suspend fun run(args: List<String>): CommandResult = hook(args) ?: delegate.run(args)
+    override suspend fun run(cmd: Cmd): CommandResult = hook(cmd.argv) ?: delegate.run(cmd)
 
-    override fun start(args: List<String>): RunningProcess = delegate.start(args)
+    override fun start(cmd: Cmd): RunningProcess = delegate.start(cmd)
 }
 
 private fun isStatusCall(args: List<String>) =
@@ -318,8 +329,15 @@ class JobRunnerSpec :
             Env(File(root, UUID.randomUUID().toString()).apply { mkdirs() }, sources.toMap(), ctl)
 
         afterSpec {
-            if (sshHost != null) {
-                SshRunner(sshHost, ctl).run(listOf("rm", "-rf", "--", REMOTE_TEMP))
+            for ((h, os) in REMOTE_HOSTS) {
+                if (h == null) continue
+                val runner = SshRunner(h, ctl)
+                val cmds = RemoteCommands.of(os)
+                val probe = runner.run(cmds.capabilityProbe(MachineSettings(Machine.Remote(h))))
+                if (probe.ok)
+                    runner.run(
+                        cmds.removeTree(Capabilities.parse(probe.stdout).resolve(REMOTE_TEMP)),
+                    )
             }
             ctl.toFile().deleteRecursively()
         }
@@ -1530,8 +1548,12 @@ class JobRunnerSpec :
             File(base.output.path).readBytes().contentEquals(shortClip.readBytes()) shouldBe true
         }
 
-        context("remote worker").config(enabledIf = { sshHost != null }) {
-            val host = Machine.Remote(sshHost ?: "unset")
+        for ((hostName, os) in REMOTE_HOSTS) context("remote worker ($os)").config(
+            enabledIf = { hostName != null },
+        ) {
+            val host = Machine.Remote(hostName ?: "unset")
+            val cmds = RemoteCommands.of(os)
+            lateinit var remoteCaps: Capabilities
 
             suspend fun remoteEnv(): Pair<Env, JobRunner> {
                 val e = env("long.mkv" to longClip, "short.mkv" to shortClip)
@@ -1541,17 +1563,14 @@ class JobRunnerSpec :
                 val r =
                     e.registry
                         .runner(host)
-                        .run(
-                            listOf(
-                                "sh",
-                                "-c",
-                                Capabilities.script(
-                                    e.settings.settings.value.machineSettings(host),
-                                ),
-                            ),
-                        )
+                        .run(cmds.capabilityProbe(e.settings.settings.value.machineSettings(host)))
                 check(r.ok) { r.stderr }
-                val remoteCaps = Capabilities.parse(r.stdout)
+                remoteCaps = Capabilities.parse(r.stdout)
+                remoteCaps.os shouldBe os
+                check(remoteCaps.ffmpeg && remoteCaps.ffprobe) {
+                    "$hostName has no ffmpeg/ffprobe on PATH for the ssh user"
+                }
+                e.registry.setOs(host, os)
                 val runner =
                     JobRunner(
                         registry = e.registry,
@@ -1569,16 +1588,19 @@ class JobRunnerSpec :
                 job(input, preset).copy(worker = host).also(store::upsert)
 
             suspend fun Env.remoteExists(path: String) =
-                registry.runner(host).run(listOf("test", "-e", path)).exitCode == 0
+                registry.runner(host).run(cmds.exists(path)).exitCode == 0
 
-            suspend fun Env.remoteAlive(pid: Long) =
-                registry.runner(host).run(listOf("kill", "-0", pid.toString())).exitCode == 0
+            suspend fun Env.remoteAlive(jobDir: String, pid: Long) =
+                registry.runner(host).run(cmds.signalEncode(jobDir, pid, "0")).exitCode == 0
+
+            suspend fun Env.remoteKill(jobDir: String, pid: Long) =
+                registry.runner(host).run(cmds.signalEncode(jobDir, pid, "KILL"))
 
             test("remote worker, local source -> AwaitingReview, remote job dir gone") {
                 val (e, runner) = remoteEnv()
                 val job = e.remoteJob(e.inputs.getValue("short.mkv"), FAST)
                 val result = runner.runToRest(job, e::record) { false }
-                result.state shouldBe JobState.AwaitingReview
+                withClue(result) { result.state shouldBe JobState.AwaitingReview }
                 e.streams(File(job.output.path)) shouldBe 2
                 e.remoteExists(result.workerJobDir.shouldNotBeNull()) shouldBe false
             }
@@ -1586,18 +1608,15 @@ class JobRunnerSpec :
             test("local worker, remote source -> staged input and output kept for review") {
                 val (e, runner) = remoteEnv()
                 val remote = e.registry.runner(host)
-                val home = remote.run(listOf("sh", "-c", "printf %s \"\$HOME\"")).stdout
-                val src = "$home/$REMOTE_TEMP/src/short it's.mkv"
-                val up =
-                    remote.start(
-                        listOf("sh", "-c", "mkdir -p -- \"\${1%/*}\" && cat > \"\$1\"", "sh", src),
-                    )
-                up.process.outputStream.use { out ->
-                    shortClip.inputStream().use { it.copyTo(out) }
-                }
-                up.process.waitFor() shouldBe 0
+                val temp = remoteCaps.resolve(REMOTE_TEMP)
+                val src = "$temp/src/short it's.mkv"
+                Transfer(e.registry, { false }, { File(e.hopRoot, it).path }).copy(
+                    "upload",
+                    Location(Machine.Local, shortClip.path),
+                    Location(host, src),
+                ) {}
                 // The output goes next to the source, on the remote.
-                val out = "$home/$REMOTE_TEMP/out/short it's.mkv"
+                val out = "$temp/out/short it's.mkv"
                 val job =
                     e.job(e.inputs.getValue("short.mkv"))
                         .copy(source = Location(host, src), output = Location(host, out))
@@ -1608,10 +1627,7 @@ class JobRunnerSpec :
                 result.state shouldBe JobState.AwaitingReview
                 File(result.reviewCopy.shouldNotBeNull()).let {
                     it.parentFile shouldBe e.jobDir(job)
-                    remote
-                        .run(listOf("sh", "-c", "wc -c < \"\$1\"", "sh", out))
-                        .stdout
-                        .trim() shouldBe it.length().toString()
+                    remote.run(cmds.fileSize(out)).stdout.trim() shouldBe it.length().toString()
                 }
                 File(result.reviewInput.shouldNotBeNull()).let {
                     it.parentFile shouldBe e.jobDir(job)
@@ -1633,18 +1649,22 @@ class JobRunnerSpec :
                         }
                     }
                 var pid: Long? = null
+                var dir: String? = null
                 try {
                     withTimeout(60_000) { encoding.await() }
-                    pid = e.store.get(job.id)!!.encodePid.shouldNotBeNull()
-                    e.remoteAlive(pid) shouldBe true
+                    val started = e.store.get(job.id)!!
+                    pid = started.encodePid.shouldNotBeNull()
+                    dir = started.workerJobDir.shouldNotBeNull()
                     val pidOf = pid
-                    (cancelAndTimeDeath(run) { e.remoteAlive(pidOf) } < 6_000) shouldBe true
+                    val dirOf = dir
+                    e.remoteAlive(dirOf, pidOf) shouldBe true
+                    (cancelAndTimeDeath(run) { e.remoteAlive(dirOf, pidOf) } < 6_000) shouldBe true
                     val saved = e.store.get(job.id)!!
                     saved.state shouldBe JobState.Cancelled
                     e.remoteExists(saved.workerJobDir.shouldNotBeNull()) shouldBe false
                 } finally {
                     run.cancel()
-                    pid?.let { e.registry.runner(host).run(listOf("kill", "-KILL", it.toString())) }
+                    if (pid != null && dir != null) e.remoteKill(dir, pid)
                 }
             }
 
@@ -1662,13 +1682,23 @@ class JobRunnerSpec :
                         }
                     }
                 var pid: Long? = null
+                var dir: String? = null
                 try {
                     withTimeout(60_000) { encoding.await() }
                     run.cancelAndJoin()
                     val saved = e.store.get(job.id)!!
                     pid = saved.encodePid.shouldNotBeNull()
+                    dir = saved.workerJobDir.shouldNotBeNull()
                     saved.state shouldBe JobState.Encoding
-                    e.remoteAlive(pid) shouldBe true
+                    // Survived the detach: still running, or already done (slow hosts).
+                    val st =
+                        EncodeScripts.parseStatus(
+                            e.registry.runner(host).run(cmds.encodeStatus(dir, pid)).stdout,
+                        )
+                    withClue(st) {
+                        (st is EncodeStatus.Running ||
+                            (st is EncodeStatus.Exited && st.code == 0)) shouldBe true
+                    }
 
                     val result = runner.runToRest(saved, e::record) { false }
                     result.state shouldBe JobState.AwaitingReview
@@ -1676,7 +1706,7 @@ class JobRunnerSpec :
                     e.remoteExists(saved.workerJobDir.shouldNotBeNull()) shouldBe false
                 } finally {
                     run.cancel()
-                    pid?.let { e.registry.runner(host).run(listOf("kill", "-KILL", it.toString())) }
+                    if (pid != null && dir != null) e.remoteKill(dir, pid)
                 }
             }
         }

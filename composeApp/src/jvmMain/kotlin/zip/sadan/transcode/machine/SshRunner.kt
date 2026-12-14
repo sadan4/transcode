@@ -6,11 +6,11 @@ class SshRunner(val alias: String, private val controlDir: Path) : CommandRunner
     override val machine: Machine
         get() = Machine.Remote(alias)
 
-    override suspend fun run(args: List<String>): CommandResult =
-        runToCompletion(buildArgv(alias, controlDir, args))
+    override suspend fun run(cmd: Cmd): CommandResult =
+        runToCompletion(cmd.copy(argv = buildArgv(alias, controlDir, cmd.argv)))
 
-    override fun start(args: List<String>): RunningProcess =
-        startProcess(buildArgv(alias, controlDir, args))
+    override fun start(cmd: Cmd): RunningProcess =
+        startProcess(cmd.copy(argv = buildArgv(alias, controlDir, cmd.argv)))
 
     companion object {
         fun sshOptions(controlDir: Path): List<String> =
@@ -31,7 +31,14 @@ class SshRunner(val alias: String, private val controlDir: Path) : CommandRunner
                 "ServerAliveCountMax=3",
             )
 
+        /**
+         * The remote command quotes only the args that need it, so a POSIX shell parses it as
+         * [args] and a Windows `cmd.exe` or PowerShell login shell can run a command whose args are
+         * all plain (see [PowerShell.cmd]).
+         */
         fun buildArgv(alias: String, controlDir: Path, args: List<String>): List<String> =
-            listOf("ssh") + sshOptions(controlDir) + listOf(alias, "--", ShellQuote.join(args))
+            listOf("ssh") +
+                sshOptions(controlDir) +
+                listOf(alias, "--", ShellQuote.joinMinimal(args))
     }
 }

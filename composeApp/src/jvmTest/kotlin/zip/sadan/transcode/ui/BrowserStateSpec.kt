@@ -173,6 +173,46 @@ class BrowserStateSpec :
             s.dir.value shouldBe "/"
         }
 
+        test("on Windows, backslash paths open as slash paths and up() climbs to the drive list") {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            val winTree =
+                mapOf(
+                    "/" to listOf(FileEntry("C:", "C:/", true, 0, 0)),
+                    "C:/" to listOf(FileEntry("m", "C:/m", true, 0, 0)),
+                    "C:/m" to emptyList(),
+                )
+            val s =
+                BrowserState(
+                    Machine.Remote("win"),
+                    FakeLister(winTree),
+                    scope,
+                    "C:/",
+                    home = "C:/",
+                    windows = true,
+                )
+            s.open("C:\\m")
+            s.dir.value shouldBe "C:/m"
+            s.error.value shouldBe null
+            s.up()
+            s.dir.value shouldBe "C:/"
+            s.up()
+            s.dir.value shouldBe "/"
+            s.entries.value.map { it.path } shouldContainExactly listOf("C:/")
+        }
+
+        test("on Windows, completion accepts backslashes") {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            val s =
+                BrowserState(
+                    Machine.Remote("win"),
+                    FakeLister(mapOf("C:/" to listOf(FileEntry("media", "C:/media", true, 0, 0)))),
+                    scope,
+                    "C:/",
+                    windows = true,
+                )
+            s.completion("C:\\me") shouldBe "C:/media/"
+        }
+
         test("a relative path is rejected with an error and no navigation; ~ expands to home") {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
             val s = BrowserState(Machine.Local, FakeLister(tree), scope, "/m", home = "/m")

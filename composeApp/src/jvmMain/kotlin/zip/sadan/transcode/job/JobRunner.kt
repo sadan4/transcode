@@ -9,11 +9,13 @@ import kotlinx.coroutines.withContext
 import zip.sadan.transcode.fs.PosixPath
 import zip.sadan.transcode.machine.AppPaths
 import zip.sadan.transcode.machine.Capabilities
+import zip.sadan.transcode.machine.Cmd
 import zip.sadan.transcode.machine.CommandResult
 import zip.sadan.transcode.machine.CommandRunner
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
+import zip.sadan.transcode.machine.run
 import zip.sadan.transcode.probe.Ffprobe
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
@@ -46,10 +48,10 @@ interface JobExecutor {
  * stage out + cleanup. Each [execute] runs one of them; the scheduler decides when the next one
  * starts.
  *
- * [runnerFor] serves every command this class runs itself (mkdir, launch, status, kill, test, mv,
- * rm, tail). [ffprobe] and [transfer] use [registry] directly. [hopDirFor] must return a path whose
- * last segment is the job id (cleanup refuses to delete anything else), and must match the hop dir
- * the [transfer] uses.
+ * [runnerFor] runs every command this class runs itself (mkdir, launch, status, kill, test, mv, rm,
+ * tail), as written by [MachineRegistry.commands] for the machine's OS. [ffprobe] and [transfer]
+ * use [registry] directly. [hopDirFor] must return a path whose last segment is the job id (cleanup
+ * refuses to delete anything else), and must match the hop dir the [transfer] uses.
  */
 class JobRunner(
     private val registry: MachineRegistry,
@@ -229,7 +231,7 @@ class JobRunner(
         )
         onProgress(phase(JobState.StagingIn))
 
-        val mkdir = runOn(worker, listOf("mkdir", "-p", "--", jobDir))
+        val mkdir = runOn(worker, cmds(worker).mkdirs(jobDir))
         if (!mkdir.ok) throw Failure("cannot create $jobDir: ${mkdir.stderr.trim()}")
 
         val probe =
@@ -303,17 +305,7 @@ class JobRunner(
     /** Size of [path] on [machine]; null when it can't be read. */
     private suspend fun sizeOf(machine: Machine, path: String): Long? =
         try {
-            val r =
-                runOn(
-                    machine,
-                    listOf(
-                        "sh",
-                        "-c",
-                        "stat -c %s -- \"\$1\" 2>/dev/null || stat -f %z -- \"\$1\"",
-                        "sh",
-                        path,
-                    ),
-                )
+            val r = runOn(machine, cmds(machine).fileSize(path))
             if (r.ok) r.stdout.trim().toLongOrNull() else null
         } catch (e: CancellationException) {
             throw e
@@ -340,7 +332,7 @@ class JobRunner(
         withContext(NonCancellable) {
             val r =
                 try {
-                    runOn(worker, listOf("sh", "-c", EncodeScripts.launchScript(jobDir, argv)))
+                    runOn(worker, cmds(worker).launchEncode(jobDir, argv))
                 } catch (e: Unreachable) {
                     abortLaunch(worker, jobDir, e.message.orEmpty())
                 }
@@ -372,7 +364,7 @@ class JobRunner(
 
     /** The pid the encode wrapper wrote into [jobDir], or null when there is none. */
     private suspend fun readPidFile(worker: Machine, jobDir: String): Long? {
-        val r = runOn(worker, listOf("cat", "--", PosixPath.join(jobDir, "ffmpeg.pid")))
+        val r = runOn(worker, cmds(worker).readText(PosixPath.join(jobDir, "ffmpeg.pid")))
         return if (r.ok) r.stdout.trim().toLongOrNull() else null
     }
 
@@ -388,11 +380,7 @@ class JobRunner(
             val status =
                 try {
                     EncodeScripts.parseStatus(
-                        runOn(
-                                job.worker,
-                                listOf("sh", "-c", EncodeScripts.statusScript(jobDir, pid)),
-                            )
-                            .stdout,
+                        runOn(job.worker, cmds(job.worker).encodeStatus(jobDir, pid)).stdout,
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -505,7 +493,7 @@ class JobRunner(
         // move).
         return withContext(NonCancellable) {
             t.save(t.job.copy(finalMoveStarted = true))
-            val mv = runOn(source, listOf("mv", "-n", "--", partial, final))
+            val mv = runOn(source, cmds(source).move(partial, final, overwrite = false))
             if (exists(source, partial)) {
                 // mv -n skipped: the final path appeared after the check above (or the move failed
                 // outright).
@@ -581,7 +569,7 @@ class JobRunner(
      */
     private suspend fun removePartial(source: Machine, partial: String): Boolean =
         try {
-            runOn(source, listOf("rm", "-f", "--", partial)).ok
+            runOn(source, cmds(source).remove(partial)).ok
         } catch (e: Unreachable) {
             false
         }
@@ -738,7 +726,7 @@ class JobRunner(
      * signalled.
      */
     private suspend fun signal(machine: Machine, jobDir: String, pid: Long, sig: String): Boolean =
-        runOn(machine, listOf("sh", "-c", EncodeScripts.signalScript(jobDir, pid, sig))).ok
+        runOn(machine, cmds(machine).signalEncode(jobDir, pid, sig)).ok
 
     /**
      * Removes the worker job dir (unless [keepJobDir]), the local hop dir and the partial output
@@ -776,7 +764,7 @@ class JobRunner(
     private suspend fun removeEmptyTempDir(machine: Machine, path: String) {
         if (!OutputPlanner.inTempDir(path)) return
         try {
-            runOn(machine, listOf("rmdir", "--", PosixPath.parent(path)))
+            runOn(machine, cmds(machine).removeEmptyDir(PosixPath.parent(path)))
         } catch (e: Unreachable) {
             // Harmless leftover.
         }
@@ -792,9 +780,12 @@ class JobRunner(
         requiredName: String?,
         recursive: Boolean,
     ): String? {
-        if (!path.startsWith("/") || (requiredName != null && PosixPath.name(path) != requiredName))
+        if (
+            !PosixPath.isAbsolute(path) ||
+                (requiredName != null && PosixPath.name(path) != requiredName)
+        )
             return null
-        val args = listOf("rm", if (recursive) "-rf" else "-f", "--", path)
+        val args = if (recursive) cmds(machine).removeTree(path) else cmds(machine).remove(path)
         return try {
             var r = runOn(machine, args)
             if (!r.ok) {
@@ -808,7 +799,7 @@ class JobRunner(
     }
 
     private suspend fun exists(machine: Machine, path: String): Boolean {
-        val r = runOn(machine, listOf("test", "-e", path))
+        val r = runOn(machine, cmds(machine).exists(path))
         return when (r.exitCode) {
             0 -> true
             1 -> false
@@ -820,13 +811,7 @@ class JobRunner(
         try {
             runOn(
                     worker,
-                    listOf(
-                        "tail",
-                        "-n",
-                        Job.MAX_LOG_LINES.toString(),
-                        "--",
-                        PosixPath.join(jobDir, "stderr.log"),
-                    ),
+                    cmds(worker).tailLines(PosixPath.join(jobDir, "stderr.log"), Job.MAX_LOG_LINES),
                 )
                 .stdout
                 .lines()
@@ -835,10 +820,12 @@ class JobRunner(
             emptyList()
         }
 
-    private suspend fun runOn(machine: Machine, args: List<String>): CommandResult {
+    private fun cmds(machine: Machine) = registry.commands(machine)
+
+    private suspend fun runOn(machine: Machine, cmd: Cmd): CommandResult {
         val r =
             try {
-                runnerFor(machine).run(args)
+                runnerFor(machine).run(cmd)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -12,6 +12,7 @@ import kotlinx.serialization.json.Json
 import zip.sadan.transcode.Preset
 import zip.sadan.transcode.job.QueueGroup
 import zip.sadan.transcode.machine.Machine
+import zip.sadan.transcode.machine.RemoteOs
 
 @Serializable
 data class MachineSettings(
@@ -26,7 +27,21 @@ data class MachineSettings(
     val ffprobe: String = "ffprobe",
     /** May the Auto worker use this machine. */
     val autoPool: Boolean = true,
+    /** Which shell family the machine speaks; Auto finds out at the capability check. */
+    val os: OsOverride = OsOverride.Auto,
+    /**
+     * The OS the last capability check found; used for commands after a restart until the machine
+     * is checked again.
+     */
+    val detectedOs: RemoteOs? = null,
 )
+
+@Serializable
+enum class OsOverride {
+    Auto,
+    Posix,
+    Windows,
+}
 
 @Serializable
 data class Settings(

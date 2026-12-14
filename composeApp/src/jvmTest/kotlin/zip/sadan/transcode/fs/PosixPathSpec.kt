@@ -34,4 +34,47 @@ class PosixPathSpec :
         test("name") {
             PosixPath.name("/m/a b.mkv") shouldBe "a b.mkv"
         }
+
+        context("Windows drive paths") {
+            test("parent stops at the drive root, whose parent is /") {
+                PosixPath.parent("C:/a/b") shouldBe "C:/a"
+                PosixPath.parent("C:/a") shouldBe "C:/"
+                PosixPath.parent("C:/a/") shouldBe "C:/"
+                PosixPath.parent("C:/") shouldBe "/"
+                PosixPath.parent("c:") shouldBe "/"
+            }
+            test("join, name, relativize") {
+                PosixPath.join("C:/", "x") shouldBe "C:/x"
+                PosixPath.name("C:/") shouldBe "C:"
+                PosixPath.relativize("C:/", "C:/x/y") shouldBe "x/y"
+                PosixPath.expandHome("~/v", "C:/Users/u") shouldBe "C:/Users/u/v"
+            }
+            test("trimDir drops trailing slashes but keeps a root") {
+                PosixPath.trimDir("/a/") shouldBe "/a"
+                PosixPath.trimDir("/") shouldBe "/"
+                PosixPath.trimDir("") shouldBe "/"
+                PosixPath.trimDir("C:/a//") shouldBe "C:/a"
+                PosixPath.trimDir("C:/") shouldBe "C:/"
+                PosixPath.trimDir("C:") shouldBe "C:/"
+            }
+        }
+
+        test("isAbsolute accepts / and drive paths only") {
+            PosixPath.isAbsolute("/x") shouldBe true
+            PosixPath.isAbsolute("C:/x") shouldBe true
+            PosixPath.isAbsolute("d:/") shouldBe true
+            PosixPath.isAbsolute("C:") shouldBe false
+            PosixPath.isAbsolute("C:x") shouldBe false
+            PosixPath.isAbsolute("rel/x") shouldBe false
+            PosixPath.isAbsolute("~/x") shouldBe false
+            PosixPath.isAbsolute("") shouldBe false
+        }
+
+        test("normalize turns backslashes into slashes for Windows only") {
+            PosixPath.normalize("C:\\Users\\me", windows = true) shouldBe "C:/Users/me"
+            PosixPath.normalize("D:", windows = true) shouldBe "D:/"
+            PosixPath.normalize("~\\v", windows = true) shouldBe "~/v"
+            PosixPath.normalize("a\\b", windows = false) shouldBe "a\\b"
+            PosixPath.normalize("D:", windows = false) shouldBe "D:"
+        }
     })

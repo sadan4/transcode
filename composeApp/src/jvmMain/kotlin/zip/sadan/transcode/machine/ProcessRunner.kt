@@ -6,11 +6,24 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.future.await
 
-internal fun startProcess(argv: List<String>): RunningProcess =
-    RunningProcess(ProcessBuilder(argv).start())
+/** Starts [cmd]; its stdin line (if any) is written and flushed, and stdin is left open. */
+internal fun startProcess(cmd: Cmd): RunningProcess {
+    val running = RunningProcess(ProcessBuilder(cmd.argv).start())
+    cmd.stdin?.let { line ->
+        try {
+            running.process.outputStream.apply {
+                write((line + "\n").toByteArray(Charsets.UTF_8))
+                flush()
+            }
+        } catch (_: java.io.IOException) {
+            // The process exited before reading; its exit code and stderr tell why.
+        }
+    }
+    return running
+}
 
-internal suspend fun runToCompletion(argv: List<String>): CommandResult = coroutineScope {
-    val running = startProcess(argv)
+internal suspend fun runToCompletion(cmd: Cmd): CommandResult = coroutineScope {
+    val running = startProcess(cmd)
     running.closeStdin()
     val process = running.process
     val out = async(Dispatchers.IO) { process.inputStream.bufferedReader().use { it.readText() } }

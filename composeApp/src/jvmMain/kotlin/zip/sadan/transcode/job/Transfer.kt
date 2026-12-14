@@ -8,12 +8,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import zip.sadan.transcode.fs.PosixPath
+import zip.sadan.transcode.machine.Cmd
 import zip.sadan.transcode.machine.CommandRunner
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.machine.ShellQuote
 import zip.sadan.transcode.machine.SshRunner
+import zip.sadan.transcode.machine.run
+import zip.sadan.transcode.machine.start
 
 class TransferException(message: String) : Exception(message)
 
@@ -81,7 +84,13 @@ class Transfer(
         val runner = registry.runner(from.machine)
         onProgress(null)
         mkdirParent(to)
-        val result = runnerRun(runner, listOf(if (move) "mv" else "cp", "--", from.path, to.path))
+        val commands = registry.commands(from.machine)
+        val result =
+            runnerRun(
+                runner,
+                if (move) commands.move(from.path, to.path, overwrite = true)
+                else commands.copy(from.path, to.path),
+            )
         if (!result.ok) throw TransferException(tail(result.stderr.lines()))
         onProgress(1.0)
     }
@@ -135,17 +144,18 @@ class Transfer(
     private suspend fun mkdirParent(to: Location) {
         val parent = PosixPath.parent(to.path)
         if (parent.isEmpty()) return
-        val result = runnerRun(registry.runner(to.machine), listOf("mkdir", "-p", "--", parent))
+        val result =
+            runnerRun(registry.runner(to.machine), registry.commands(to.machine).mkdirs(parent))
         if (!result.ok) throw TransferException(tail(result.stderr.lines()))
     }
 
-    private suspend fun runnerRun(runner: CommandRunner, args: List<String>) =
+    private suspend fun runnerRun(runner: CommandRunner, cmd: Cmd) =
         try {
-            runner.run(args)
+            runner.run(cmd)
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
-            throw TransferException("cannot run ${args.first()}: ${e.message}")
+            throw TransferException("cannot run ${cmd.argv.first()}: ${e.message}")
         }
 
     private fun spec(l: Location): String =
@@ -180,7 +190,12 @@ class Transfer(
         fun scpArgv(from: String, to: String, controlDir: Path): List<String> =
             listOf("scp", "-s") + SshRunner.sshOptions(controlDir) + listOf("--", from, to)
 
-        fun remoteSpec(alias: String, path: String): String = "$alias:$path"
+        /**
+         * A Windows drive path gets a leading `/` (`/C:/x`), the form Windows' SFTP server uses.
+         */
+        fun remoteSpec(alias: String, path: String): String =
+            if (PosixPath.isAbsolute(path) && !path.startsWith("/")) "$alias:/$path"
+            else "$alias:$path"
 
         fun parseRsyncProgress(line: String): Double? {
             val m = PERCENT.find(line) ?: return null

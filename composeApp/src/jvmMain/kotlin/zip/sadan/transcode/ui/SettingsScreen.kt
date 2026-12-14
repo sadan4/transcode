@@ -20,6 +20,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -52,8 +55,10 @@ import zip.sadan.transcode.job.QueueGroup
 import zip.sadan.transcode.machine.Capabilities
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineStatus
+import zip.sadan.transcode.machine.RemoteOs
 import zip.sadan.transcode.preset.PresetBuilder
 import zip.sadan.transcode.store.MachineSettings
+import zip.sadan.transcode.store.OsOverride
 
 @Composable
 fun SettingsScreen(model: AppModel, onClose: () -> Unit) {
@@ -294,6 +299,34 @@ private fun MachinesSection(model: AppModel) {
                             }
                         }
                     }
+                    if (m is Machine.Remote) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text("System", Modifier.width(160.dp))
+                            val choices =
+                                listOf(
+                                    OsOverride.Auto to "Detect",
+                                    OsOverride.Posix to "Linux / macOS",
+                                    OsOverride.Windows to "Windows",
+                                )
+                            SingleChoiceSegmentedButtonRow(Modifier.width(420.dp)) {
+                                choices.forEachIndexed { i, (os, label) ->
+                                    SegmentedButton(
+                                        selected = ms.os == os,
+                                        onClick = {
+                                            if (ms.os != os)
+                                                edit(recheck = true) { it.copy(os = os) }
+                                        },
+                                        shape = SegmentedButtonDefaults.itemShape(i, choices.size),
+                                    ) {
+                                        Text(label, maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CommitField(
                             ms.tempDir,
@@ -415,6 +448,24 @@ private fun CapabilityRow(machine: Machine, status: MachineStatus?, onRecheck: (
     ) {
         Box(Modifier.weight(1f)) {
             when (status) {
+                is MachineStatus.Online if status.caps.os == RemoteOs.Windows -> {
+                    val c = status.caps
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Chip("Windows", true, tip = "commands run in Windows PowerShell")
+                        Chip("ffmpeg", c.ffmpeg)
+                        Chip("ffprobe", c.ffprobe)
+                        Chip("svtav1", "libsvtav1" in c.encoders)
+                        Chip(
+                            "rsync",
+                            false,
+                            optional = true,
+                            tip = "not used with Windows: transfers use scp",
+                        )
+                    }
+                }
                 is MachineStatus.Online -> {
                     val c = status.caps
                     val named = Capabilities.LOCAL_TOOLS + Capabilities.OPTIONAL_TOOLS

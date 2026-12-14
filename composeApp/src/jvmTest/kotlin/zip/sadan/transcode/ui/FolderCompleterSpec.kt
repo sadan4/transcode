@@ -45,6 +45,40 @@ class FolderCompleterSpec :
             c.complete("/home/u/.l", showHidden = false) shouldBe "/home/u/.local/"
         }
 
+        test("completes below a Windows drive root") {
+            val drives =
+                object : FileLister {
+                    override suspend fun list(dir: String): List<FileEntry> {
+                        listed += dir
+                        if (dir != "C:/") throw java.io.IOException("no such dir: $dir")
+                        return listOf(FileEntry("Users", "C:/Users", true, 0, 0))
+                    }
+
+                    override suspend fun listRecursive(dir: String, extensions: Set<String>) =
+                        emptyList<FileEntry>()
+
+                    override suspend fun dirSize(dir: String) = 0L
+                }
+            FolderCompleter(drives, "C:/Users/u").complete("C:/us", showHidden = false) shouldBe
+                "C:/Users/"
+            listed shouldBe listOf("C:/")
+        }
+
+        test("completing at the Windows drive list gives a drive root") {
+            val drives =
+                object : FileLister {
+                    override suspend fun list(dir: String): List<FileEntry> =
+                        if (dir == "/") listOf(FileEntry("C:", "C:/", true, 0, 0))
+                        else throw java.io.IOException("no such dir: $dir")
+
+                    override suspend fun listRecursive(dir: String, extensions: Set<String>) =
+                        emptyList<FileEntry>()
+
+                    override suspend fun dirSize(dir: String) = 0L
+                }
+            FolderCompleter(drives, "C:/Users/u").complete("/c", showHidden = false) shouldBe "C:/"
+        }
+
         test("a ~ path does not complete when home is unknown") {
             FolderCompleter(lister, null).complete("~/vi", showHidden = false) shouldBe null
         }

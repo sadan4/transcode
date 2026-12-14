@@ -15,6 +15,8 @@ import java.util.concurrent.Executors
 import zip.sadan.transcode.fs.PosixPath
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.MachineRegistry
+import zip.sadan.transcode.machine.run
+import zip.sadan.transcode.machine.start
 
 /**
  * Serves files on any machine over loopback HTTP with byte ranges, reading them through the
@@ -81,7 +83,7 @@ class StreamServer(private val registry: MachineRegistry) : AutoCloseable {
         val result =
             registry
                 .runner(location.machine)
-                .run(listOf("sh", "-c", "wc -c < \"\$1\"", "sh", location.path))
+                .run(registry.commands(location.machine).fileSize(location.path))
         if (!result.ok)
             throw IOException(
                 result.stderr.trim().ifEmpty { "cannot read size of ${location.path}" },
@@ -121,7 +123,11 @@ class StreamServer(private val registry: MachineRegistry) : AutoCloseable {
         val running =
             registry
                 .runner(entry.location.machine)
-                .start(listOf("tail", "-c", "+${start + 1}", "--", entry.location.path))
+                .start(
+                    registry
+                        .commands(entry.location.machine)
+                        .streamFrom(entry.location.path, start),
+                )
         try {
             running.closeStdin()
             val input = running.process.inputStream

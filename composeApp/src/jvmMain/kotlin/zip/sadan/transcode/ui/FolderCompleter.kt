@@ -34,10 +34,8 @@ class FolderCompleter(
         if (query.isEmpty()) return null
         val typedDir = input.substring(0, slash + 1)
         val dir =
-            (if (home != null) PosixPath.expandHome(typedDir, home) else typedDir)
-                .trimEnd('/')
-                .ifEmpty { "/" }
-        if (!dir.startsWith("/")) return null
+            PosixPath.trimDir(if (home != null) PosixPath.expandHome(typedDir, home) else typedDir)
+        if (!PosixPath.isAbsolute(dir)) return null
         val names =
             cache?.takeIf { it.first == dir }?.second
                 ?: try {
@@ -51,6 +49,8 @@ class FolderCompleter(
         val match =
             FuzzyMatch.best(query, if (hidden) names else names.filterNot { it.startsWith(".") })
                 ?: return null
+        // A Windows machine's `/` lists drives (`C:`), whose paths are their own roots.
+        if (dir == "/" && PosixPath.isAbsolute("$match/")) return "$match/"
         return typedDir + match + "/"
     }
 }

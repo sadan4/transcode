@@ -16,12 +16,66 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 private val sshHost: String? = System.getenv("TRANSCODE_SSH_TEST_HOST")
+private val windowsHost: String? = System.getenv("TRANSCODE_SSH_WINDOWS_TEST_HOST")
 
 class RunnerSpec :
     FunSpec({
-        test("buildArgv quotes the remote command after --") {
-            val argv = SshRunner.buildArgv("h", Path.of("/c"), listOf("ls", "a b"))
-            argv.takeLast(3) shouldBe listOf("h", "--", "'ls' 'a b'")
+        test("buildArgv quotes only the remote args that need it") {
+            val argv = SshRunner.buildArgv("h", Path.of("/c"), listOf("ls", "-l", "a b", ""))
+            argv.takeLast(3) shouldBe listOf("h", "--", "ls -l 'a b' ''")
+        }
+
+        test("buildArgv quotes a first word that sh would take as an assignment") {
+            SshRunner.buildArgv("h", Path.of("/c"), listOf("A=1", "B=2")).last() shouldBe
+                "'A=1' B=2"
+        }
+
+        test("minimal quoting survives real sh") {
+            val xs =
+                listOf(
+                    "printf",
+                    "%s|",
+                    "a b",
+                    "it's",
+                    "\$HOME",
+                    "",
+                    "x=1",
+                    "~",
+                    "*",
+                    "-EncodedCommand",
+                    "QUJD+/==",
+                )
+            val p = ProcessBuilder("sh", "-c", ShellQuote.joinMinimal(xs)).start()
+            p.inputStream.readBytes().toString(Charsets.UTF_8) shouldBe
+                xs.drop(2).joinToString("") { "$it|" }
+        }
+
+        test("run writes stdin as one line, then closes it") {
+            val r =
+                LocalRunner()
+                    .run(Cmd(listOf("sh", "-c", "read l; printf '<%s>' \"\$l\"; cat"), "hi"))
+            r.stdout shouldBe "<hi>"
+            r.exitCode shouldBe 0
+        }
+
+        test("start writes stdin as one line and leaves it open") {
+            runBlocking {
+                val out = mutableListOf<String>()
+                val p =
+                    LocalRunner()
+                        .start(
+                            Cmd(
+                                listOf("sh", "-c", "read l; echo \"got:\$l\"; cat; echo eof"),
+                                "hi",
+                            ),
+                        )
+                val job = launch(Dispatchers.Default) { p.await({ out += it }, {}) }
+                delay(500)
+                p.process.isAlive shouldBe true
+                p.closeStdin()
+                job.join()
+                out shouldBe listOf("got:hi", "eof")
+            }
         }
 
         test("buildArgv carries the mandatory ssh options") {
@@ -84,6 +138,20 @@ class RunnerSpec :
             val r = SshRunner("transcode-no-such-host.invalid", dir).run(listOf("true"))
             r.exitCode shouldBeGreaterThan 0
             r.stderr.shouldNotBeEmpty()
+        }
+
+        test("PowerShell over ssh round-trips hostile text and exit codes").config(
+            enabledIf = { windowsHost != null },
+        ) {
+            val dir = Files.createTempDirectory("transcode-ctl")
+            val hostile = "it's \$x `y` \"q\" % ^ & | < > ünï"
+            val r =
+                SshRunner(windowsHost!!, dir)
+                    .run(
+                        PowerShell.cmd("[Console]::Out.Write(${PsQuote.literal(hostile)}); exit 7"),
+                    )
+            r.stdout shouldBe hostile
+            r.exitCode shouldBe 7
         }
 
         test("ssh round-trips hostile quoting").config(enabledIf = { sshHost != null }) {

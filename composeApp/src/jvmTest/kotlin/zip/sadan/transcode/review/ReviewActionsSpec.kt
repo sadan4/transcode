@@ -15,6 +15,7 @@ import zip.sadan.transcode.Preset
 import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobState
 import zip.sadan.transcode.job.Transfer
+import zip.sadan.transcode.machine.Cmd
 import zip.sadan.transcode.machine.CommandResult
 import zip.sadan.transcode.machine.CommandRunner
 import zip.sadan.transcode.machine.Location
@@ -38,8 +39,8 @@ private class HookRunner(
     private val inner: CommandRunner,
     private val afterChange: suspend () -> Unit,
 ) : CommandRunner by inner {
-    override suspend fun run(args: List<String>): CommandResult =
-        inner.run(args).also { if (args.firstOrNull() in setOf("rm", "mv")) afterChange() }
+    override suspend fun run(cmd: Cmd): CommandResult =
+        inner.run(cmd).also { if (cmd.argv.firstOrNull() in setOf("rm", "mv")) afterChange() }
 }
 
 private class Fixture(hook: (suspend () -> Unit)? = null) {

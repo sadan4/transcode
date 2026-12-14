@@ -5,6 +5,17 @@ object ShellQuote {
 
     fun join(args: List<String>): String = args.joinToString(" ") { quote(it) }
 
+    /**
+     * Like [join] but quotes an arg only when sh would otherwise change it. The first word is also
+     * quoted if it contains `=`, which sh would take as a variable assignment.
+     */
+    fun joinMinimal(args: List<String>): String =
+        args
+            .mapIndexed { i, a ->
+                if (PLAIN.matches(a) && !(i == 0 && '=' in a)) a else quote(a)
+            }
+            .joinToString(" ")
+
     private val PLAIN = Regex("""[A-Za-z0-9_@%+=:,./-]+""")
 
     /** Like [join] but quotes an arg only when needed; for showing args to people. */

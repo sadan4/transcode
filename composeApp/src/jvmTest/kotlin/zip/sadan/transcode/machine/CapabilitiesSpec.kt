@@ -27,6 +27,35 @@ class CapabilitiesSpec :
                 Capabilities("/home/u", true, true, false, true, setOf("libsvtav1", "aac"))
         }
 
+        test("parse reads the OS, POSIX unless the probe says windows") {
+            Capabilities.parse(output).os shouldBe RemoteOs.Posix
+            Capabilities.parse("HOME=C:/Users/u\r\nOS=windows\r\nENCODERS\r\n").os shouldBe
+                RemoteOs.Windows
+        }
+
+        test("parse trims CR from values") {
+            Capabilities.parse("HOME=C:/Users/u\r\nCPUS=8\r\nFFMPEG=1\r\nENCODERS\r\n").let {
+                it.home shouldBe "C:/Users/u"
+                it.cpus shouldBe 8
+                it.ffmpeg shouldBe true
+            }
+        }
+
+        test("parse reads uname") {
+            Capabilities.parse("HOME=/h\nUNAME=Linux\nENCODERS\n").uname shouldBe "Linux"
+            Capabilities.parse(output).uname shouldBe null
+        }
+
+        test("on Windows, resolve accepts backslash paths") {
+            val caps = Capabilities.parse("HOME=C:/Users/u\nOS=windows\nENCODERS\n")
+            caps.resolve("D:\\scratch\\t") shouldBe "D:/scratch/t"
+            caps.resolve(".cache\\t") shouldBe "C:/Users/u/.cache/t"
+        }
+
+        test("the POSIX probe reports uname") {
+            Capabilities.script(MachineSettings(Machine.Remote("x"))) shouldContain "UNAME="
+        }
+
         test("parse reads the CPU count, null when missing or not a positive number") {
             Capabilities.parse("HOME=/h\nCPUS=12\nENCODERS\n").cpus shouldBe 12
             Capabilities.parse(output).cpus shouldBe null
@@ -38,6 +67,13 @@ class CapabilitiesSpec :
             val caps = Capabilities.parse(output)
             caps.resolve(".cache/transcode") shouldBe "/home/u/.cache/transcode"
             caps.resolve("/tmp/x") shouldBe "/tmp/x"
+        }
+
+        test("resolve keeps Windows drive paths and anchors relative ones to a Windows home") {
+            val caps = Capabilities.parse("HOME=C:/Users/u\nENCODERS\n")
+            caps.resolve(".cache/transcode") shouldBe "C:/Users/u/.cache/transcode"
+            caps.resolve("D:/scratch") shouldBe "D:/scratch"
+            caps.resolve("~/x") shouldBe "C:/Users/u/x"
         }
 
         test("resolve expands a leading ~ to home") {
@@ -137,7 +173,8 @@ class CapabilitiesSpec :
 
         test("freeBytes creates the directory and reports space") {
             val dir = Files.createTempDirectory("df").resolve("a b/c")
-            (runBlocking { DiskFree.freeBytes(LocalRunner(), dir.toString()) } > 0L) shouldBe true
+            (runBlocking { DiskFree.freeBytes(LocalRunner(), PosixCommands, dir.toString()) } >
+                0L) shouldBe true
             Files.isDirectory(dir) shouldBe true
         }
 
@@ -177,10 +214,9 @@ class CapabilitiesSpec :
         class FakeRunner(val onRun: () -> CommandResult) : CommandRunner {
             override val machine: Machine = Machine.Local
 
-            override suspend fun run(args: List<String>): CommandResult = onRun()
+            override suspend fun run(cmd: Cmd): CommandResult = onRun()
 
-            override fun start(args: List<String>): RunningProcess =
-                throw UnsupportedOperationException()
+            override fun start(cmd: Cmd): RunningProcess = throw UnsupportedOperationException()
         }
 
         fun offlineFor(onRun: () -> CommandResult): MachineStatus? {
@@ -232,7 +268,11 @@ class CapabilitiesSpec :
             val e =
                 shouldThrow<IllegalStateException> {
                     runBlocking {
-                        DiskFree.freeBytes(FakeRunner { CommandResult(1, "", "no space\n") }, "/x")
+                        DiskFree.freeBytes(
+                            FakeRunner { CommandResult(1, "", "no space\n") },
+                            PosixCommands,
+                            "/x",
+                        )
                     }
                 }
             e.message shouldBe "no space"

@@ -1,11 +1,11 @@
 package zip.sadan.transcode.machine
 
 object DiskFree {
-    suspend fun freeBytes(runner: CommandRunner, dir: String): Long {
-        val r =
-            runner.run(listOf("sh", "-c", "mkdir -p -- \"\$1\" && df -Pk -- \"\$1\"", "sh", dir))
+    /** Creates [dir] on the runner's machine if needed and returns its free bytes. */
+    suspend fun freeBytes(runner: CommandRunner, commands: RemoteCommands, dir: String): Long {
+        val r = runner.run(commands.freeBytes(dir))
         if (!r.ok) throw IllegalStateException(r.stderr.trim().ifEmpty { "exit ${r.exitCode}" })
-        return parseDf(r.stdout)
+        return commands.parseFreeBytes(r.stdout)
     }
 
     /**

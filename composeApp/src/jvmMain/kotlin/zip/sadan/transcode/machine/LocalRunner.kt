@@ -4,7 +4,7 @@ class LocalRunner : CommandRunner {
     override val machine: Machine
         get() = Machine.Local
 
-    override suspend fun run(args: List<String>): CommandResult = runToCompletion(args)
+    override suspend fun run(cmd: Cmd): CommandResult = runToCompletion(cmd)
 
-    override fun start(args: List<String>): RunningProcess = startProcess(args)
+    override fun start(cmd: Cmd): RunningProcess = startProcess(cmd)
 }

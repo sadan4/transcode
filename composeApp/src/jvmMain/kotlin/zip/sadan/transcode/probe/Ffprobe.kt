@@ -4,6 +4,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.MachineRegistry
+import zip.sadan.transcode.machine.run
 import zip.sadan.transcode.store.SettingsStore
 
 class Ffprobe(private val registry: MachineRegistry, private val settings: SettingsStore) {
@@ -38,7 +39,10 @@ class Ffprobe(private val registry: MachineRegistry, private val settings: Setti
                 location.path,
             )
         return try {
-            val res = registry.runner(location.machine).run(argv)
+            val res =
+                registry
+                    .runner(location.machine)
+                    .run(registry.commands(location.machine).exec(argv))
             if (!res.ok) {
                 Result.failure(
                     RuntimeException(res.stderr.trim().ifEmpty { "exit ${res.exitCode}" }),

@@ -23,6 +23,8 @@ class BrowserState(
     initialDir: String,
     /** Home directory on [machine]; a leading `~` in [open] expands to it. */
     val home: String = initialDir,
+    /** [machine] is Windows: typed `\\` become `/`. */
+    private val windows: Boolean = false,
     private val videoExtensions: () -> Set<String> = { Settings().videoExtensions.toSet() },
 ) {
     private val dirState = MutableStateFlow(initialDir)
@@ -120,8 +122,8 @@ class BrowserState(
      * [error].
      */
     fun open(path: String) {
-        val dir = PosixPath.expandHome(path, home)
-        if (!dir.startsWith("/")) {
+        val dir = PosixPath.trimDir(PosixPath.expandHome(PosixPath.normalize(path, windows), home))
+        if (!PosixPath.isAbsolute(dir)) {
             errorState.value = "not an absolute path: $path"
             return
         }
@@ -265,7 +267,8 @@ class BrowserState(
      * [input] completed to a folder on [machine]; see [FolderCompleter.complete]. Follows
      * [showHidden].
      */
-    suspend fun completion(input: String): String? = completer.complete(input, showHidden)
+    suspend fun completion(input: String): String? =
+        completer.complete(PosixPath.normalize(input, windows), showHidden)
 
     /** Entries of the selected files (sizes included), in selection order. */
     fun selectedEntries(): List<FileEntry> = selectedState.value.mapNotNull { selectedFiles[it] }

@@ -16,6 +16,7 @@ import zip.sadan.transcode.machine.CommandRunner
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
+import zip.sadan.transcode.machine.run
 import zip.sadan.transcode.probe.Ffprobe
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
@@ -76,12 +77,13 @@ class ReviewActions(
                 fail("output and original are on different machines; nothing changed")
             val target = replaceTarget(current)
             val run = runner(current.source.machine)
+            val commands = registry.commands(current.source.machine)
             requireOutput(current)
             // A retry after the move went through but the delete failed: the output already sits at
             // the target.
             val alreadyMoved = current.output == target
             if (!alreadyMoved && target != current.source) {
-                val exists = run.run(listOf("test", "-e", target.path))
+                val exists = run.run(commands.exists(target.path))
                 when {
                     exists.ok -> fail("${target.path} already exists; nothing changed")
                     exists.exitCode != 1 ->
@@ -96,24 +98,22 @@ class ReviewActions(
                     // overwrites a file that appeared since the check.
                     val mv =
                         run.run(
-                            listOf(
-                                "mv",
-                                if (target == current.source) "-f" else "-n",
-                                "--",
+                            commands.move(
                                 current.output.path,
                                 target.path,
+                                overwrite = target == current.source,
                             ),
                         )
                     val moved =
-                        run.run(listOf("test", "-s", target.path)).ok &&
-                            run.run(listOf("test", "-e", current.output.path)).exitCode == 1
+                        run.run(commands.nonEmptyFile(target.path)).ok &&
+                            run.run(commands.exists(current.output.path)).exitCode == 1
                     if (!moved)
                         fail(
                             "could not move output to ${target.path} (${mv.errorText()}); output left at ${current.output.path}",
                         )
                 }
                 if (target != current.source) {
-                    val rm = run.run(listOf("rm", "-f", "--", current.source.path))
+                    val rm = run.run(commands.remove(current.source.path))
                     if (!rm.ok) {
                         // The output has moved: record where, so the job still points at it and a
                         // retry only deletes.
@@ -134,7 +134,8 @@ class ReviewActions(
             if (current.source == current.output)
                 fail("source and output are the same file; nothing deleted")
             val original =
-                runner(current.source.machine).run(listOf("test", "-e", current.source.path))
+                runner(current.source.machine)
+                    .run(registry.commands(current.source.machine).exists(current.source.path))
             when {
                 original.exitCode == 1 -> fail("original is gone — not deleting the output")
                 !original.ok ->
@@ -145,7 +146,7 @@ class ReviewActions(
             withContext(NonCancellable) {
                 val rm =
                     runner(current.output.machine)
-                        .run(listOf("rm", "-f", "--", current.output.path))
+                        .run(registry.commands(current.output.machine).remove(current.output.path))
                 if (!rm.ok) fail("could not delete output: ${rm.errorText()}")
                 dropTempDir(current)
                 finish(current, JobState.Rejected)
@@ -166,9 +167,9 @@ class ReviewActions(
 
     /** `test -s` on the output; fails when it is missing, empty or cannot be checked. */
     private suspend fun requireOutput(current: Job) {
-        // `test` has no `--` terminator (it would be an operand); paths are absolute, so none can
-        // look like an option.
-        val outputOk = runner(current.output.machine).run(listOf("test", "-s", current.output.path))
+        val outputOk =
+            runner(current.output.machine)
+                .run(registry.commands(current.output.machine).nonEmptyFile(current.output.path))
         when {
             outputOk.exitCode == 1 ->
                 fail("output is missing or empty: ${current.output.path}; original kept")
@@ -184,7 +185,11 @@ class ReviewActions(
         if (!OutputPlanner.inTempDir(current.output.path)) return
         try {
             runner(current.output.machine)
-                .run(listOf("rmdir", "--", PosixPath.parent(current.output.path)))
+                .run(
+                    registry
+                        .commands(current.output.machine)
+                        .removeEmptyDir(PosixPath.parent(current.output.path)),
+                )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

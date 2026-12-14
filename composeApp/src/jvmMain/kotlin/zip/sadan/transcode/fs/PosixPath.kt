@@ -1,13 +1,41 @@
 package zip.sadan.transcode.fs
 
+/**
+ * Paths on any machine, written with `/`. POSIX paths start at `/`; Windows paths start at a drive
+ * root such as `C:/` (Windows accepts `/` everywhere), and a drive root's parent is `/`, which
+ * lists the drives.
+ */
 object PosixPath {
+    private val DRIVE = Regex("""^[A-Za-z]:/*$""")
+    private val DRIVE_PATH = Regex("""^[A-Za-z]:/""")
+
+    /** True for `/…` and `X:/…`. */
+    fun isAbsolute(p: String): Boolean = p.startsWith("/") || DRIVE_PATH.containsMatchIn(p)
+
+    /** [p] without trailing slashes, except that a root (`/`, `X:/`) keeps its slash. */
+    fun trimDir(p: String): String {
+        if (DRIVE.matches(p)) return p.substring(0, 2) + "/"
+        return p.trimEnd('/').ifEmpty { "/" }
+    }
+
+    /**
+     * A path typed for a Windows machine ([windows]) with `\` turned into `/` and a bare drive
+     * (`D:`) into its root; unchanged otherwise, since `\` is an ordinary character in POSIX names.
+     */
+    fun normalize(p: String, windows: Boolean): String {
+        if (!windows) return p
+        val s = p.replace('\\', '/')
+        return if (DRIVE.matches(s)) trimDir(s) else s
+    }
+
     fun parent(p: String): String {
-        val t = p.trimEnd('/')
+        val t = trimDir(p)
+        if (t == "/" || DRIVE.matches(t)) return "/"
         val i = t.lastIndexOf('/')
         return when {
-            t.isEmpty() -> "/"
             i < 0 -> ""
             i == 0 -> "/"
+            i == 2 && DRIVE_PATH.containsMatchIn(t) -> t.substring(0, 3)
             else -> t.substring(0, i)
         }
     }
