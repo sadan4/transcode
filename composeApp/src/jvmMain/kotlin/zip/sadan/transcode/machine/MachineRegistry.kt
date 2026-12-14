@@ -7,8 +7,9 @@ class MachineRegistry(val controlDir: Path) {
     private val local = LocalRunner()
     private val ssh = ConcurrentHashMap<String, SshRunner>()
 
-    fun runner(machine: Machine): CommandRunner = when (machine) {
-        Machine.Local -> local
-        is Machine.Remote -> ssh.computeIfAbsent(machine.alias) { SshRunner(it, controlDir) }
-    }
+    fun runner(machine: Machine): CommandRunner =
+        when (machine) {
+            Machine.Local -> local
+            is Machine.Remote -> ssh.computeIfAbsent(machine.alias) { SshRunner(it, controlDir) }
+        }
 }

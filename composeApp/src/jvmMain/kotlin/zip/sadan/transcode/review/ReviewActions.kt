@@ -4,9 +4,9 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import zip.sadan.transcode.fs.PosixPath
 import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobState
@@ -29,80 +29,128 @@ class ReviewActions(
     private val settings: SettingsStore,
     private val clock: () -> Long = System::currentTimeMillis,
     private val runner: (Machine) -> CommandRunner = registry::runner,
-    /** Removes a replaced job from the queue when [zip.sadan.transcode.store.Settings.removeReplaced] is on. */
+    /**
+     * Removes a replaced job from the queue when
+     * [zip.sadan.transcode.store.Settings.removeReplaced] is on.
+     */
     private val removeJob: (String) -> Unit = store::remove,
 ) {
     private val reports = ConcurrentHashMap<String, VerifyReport>()
     private val locks = ConcurrentHashMap<String, Mutex>()
 
     suspend fun report(job: Job): Result<VerifyReport> {
-        reports[job.id]?.let { return Result.success(it) }
-        val input = ffprobe.probe(job.source).getOrElse { return Result.failure(RuntimeException("probe of original failed: ${it.message}", it)) }
-        val output = ffprobe.probe(job.output).getOrElse { return Result.failure(RuntimeException("probe of output failed: ${it.message}", it)) }
+        reports[job.id]?.let {
+            return Result.success(it)
+        }
+        val input =
+            ffprobe.probe(job.source).getOrElse {
+                return Result.failure(
+                    RuntimeException("probe of original failed: ${it.message}", it),
+                )
+            }
+        val output =
+            ffprobe.probe(job.output).getOrElse {
+                return Result.failure(RuntimeException("probe of output failed: ${it.message}", it))
+            }
         val report = Verify.compare(input, output)
         reports[job.id] = report
         return Result.success(report)
     }
 
     /**
-     * Accepts by moving the output to [replaceTarget] (the original's folder and name). The original is deleted only
-     * once the output is in place; with the same extension the move itself overwrites it. Once the original may be
-     * gone the state change is recorded, whatever happens to the caller.
+     * Accepts by moving the output to [replaceTarget] (the original's folder and name). The
+     * original is deleted only once the output is in place; with the same extension the move itself
+     * overwrites it. Once the original may be gone the state change is recorded, whatever happens
+     * to the caller.
      */
-    suspend fun replace(job: Job): Result<Job> = doReplace(job).onSuccess {
-        if (settings.settings.value.removeReplaced) removeJob(it.id)
-    }
-
-    private suspend fun doReplace(job: Job): Result<Job> = guarded(job.id) { current ->
-        if (current.source == current.output) fail("source and output are the same file; nothing changed")
-        if (current.source.machine != current.output.machine) fail("output and original are on different machines; nothing changed")
-        val target = replaceTarget(current)
-        val run = runner(current.source.machine)
-        requireOutput(current)
-        // A retry after the move went through but the delete failed: the output already sits at the target.
-        val alreadyMoved = current.output == target
-        if (!alreadyMoved && target != current.source) {
-            val exists = run.run(listOf("test", "-e", target.path))
-            when {
-                exists.ok -> fail("${target.path} already exists; nothing changed")
-                exists.exitCode != 1 -> fail("could not check ${target.path} (${exists.errorText()}); nothing changed")
-            }
+    suspend fun replace(job: Job): Result<Job> =
+        doReplace(job).onSuccess {
+            if (settings.settings.value.removeReplaced) removeJob(it.id)
         }
-        withContext(NonCancellable) {
-            if (!alreadyMoved) {
-                // Same path: `mv -f` replaces the original in one rename. New path: `-n` never overwrites a file that appeared since the check.
-                val mv = run.run(listOf("mv", if (target == current.source) "-f" else "-n", "--", current.output.path, target.path))
-                val moved = run.run(listOf("test", "-s", target.path)).ok && run.run(listOf("test", "-e", current.output.path)).exitCode == 1
-                if (!moved) fail("could not move output to ${target.path} (${mv.errorText()}); output left at ${current.output.path}")
-            }
-            if (target != current.source) {
-                val rm = run.run(listOf("rm", "-f", "--", current.source.path))
-                if (!rm.ok) {
-                    // The output has moved: record where, so the job still points at it and a retry only deletes.
-                    store.get(current.id)?.let { store.upsert(it.copy(output = target)) }
-                    dropTempDir(current)
-                    fail("output moved to ${target.path}, but could not delete original: ${rm.errorText()}")
+
+    private suspend fun doReplace(job: Job): Result<Job> =
+        guarded(job.id) { current ->
+            if (current.source == current.output)
+                fail("source and output are the same file; nothing changed")
+            if (current.source.machine != current.output.machine)
+                fail("output and original are on different machines; nothing changed")
+            val target = replaceTarget(current)
+            val run = runner(current.source.machine)
+            requireOutput(current)
+            // A retry after the move went through but the delete failed: the output already sits at
+            // the target.
+            val alreadyMoved = current.output == target
+            if (!alreadyMoved && target != current.source) {
+                val exists = run.run(listOf("test", "-e", target.path))
+                when {
+                    exists.ok -> fail("${target.path} already exists; nothing changed")
+                    exists.exitCode != 1 ->
+                        fail(
+                            "could not check ${target.path} (${exists.errorText()}); nothing changed",
+                        )
                 }
             }
-            dropTempDir(current)
-            finish(current, JobState.Accepted, output = target)
+            withContext(NonCancellable) {
+                if (!alreadyMoved) {
+                    // Same path: `mv -f` replaces the original in one rename. New path: `-n` never
+                    // overwrites a file that appeared since the check.
+                    val mv =
+                        run.run(
+                            listOf(
+                                "mv",
+                                if (target == current.source) "-f" else "-n",
+                                "--",
+                                current.output.path,
+                                target.path,
+                            ),
+                        )
+                    val moved =
+                        run.run(listOf("test", "-s", target.path)).ok &&
+                            run.run(listOf("test", "-e", current.output.path)).exitCode == 1
+                    if (!moved)
+                        fail(
+                            "could not move output to ${target.path} (${mv.errorText()}); output left at ${current.output.path}",
+                        )
+                }
+                if (target != current.source) {
+                    val rm = run.run(listOf("rm", "-f", "--", current.source.path))
+                    if (!rm.ok) {
+                        // The output has moved: record where, so the job still points at it and a
+                        // retry only deletes.
+                        store.get(current.id)?.let { store.upsert(it.copy(output = target)) }
+                        dropTempDir(current)
+                        fail(
+                            "output moved to ${target.path}, but could not delete original: ${rm.errorText()}",
+                        )
+                    }
+                }
+                dropTempDir(current)
+                finish(current, JobState.Accepted, output = target)
+            }
         }
-    }
 
-    suspend fun reject(job: Job): Result<Job> = guarded(job.id) { current ->
-        if (current.source == current.output) fail("source and output are the same file; nothing deleted")
-        val original = runner(current.source.machine).run(listOf("test", "-e", current.source.path))
-        when {
-            original.exitCode == 1 -> fail("original is gone — not deleting the output")
-            !original.ok -> fail("could not verify original (${original.stderr.trim().ifEmpty { "exit ${original.exitCode}" }}); output kept")
+    suspend fun reject(job: Job): Result<Job> =
+        guarded(job.id) { current ->
+            if (current.source == current.output)
+                fail("source and output are the same file; nothing deleted")
+            val original =
+                runner(current.source.machine).run(listOf("test", "-e", current.source.path))
+            when {
+                original.exitCode == 1 -> fail("original is gone — not deleting the output")
+                !original.ok ->
+                    fail(
+                        "could not verify original (${original.stderr.trim().ifEmpty { "exit ${original.exitCode}" }}); output kept",
+                    )
+            }
+            withContext(NonCancellable) {
+                val rm =
+                    runner(current.output.machine)
+                        .run(listOf("rm", "-f", "--", current.output.path))
+                if (!rm.ok) fail("could not delete output: ${rm.errorText()}")
+                dropTempDir(current)
+                finish(current, JobState.Rejected)
+            }
         }
-        withContext(NonCancellable) {
-            val rm = runner(current.output.machine).run(listOf("rm", "-f", "--", current.output.path))
-            if (!rm.ok) fail("could not delete output: ${rm.errorText()}")
-            dropTempDir(current)
-            finish(current, JobState.Rejected)
-        }
-    }
 
     suspend fun onFinished(job: Job) {
         try {
@@ -118,19 +166,25 @@ class ReviewActions(
 
     /** `test -s` on the output; fails when it is missing, empty or cannot be checked. */
     private suspend fun requireOutput(current: Job) {
-        // `test` has no `--` terminator (it would be an operand); paths are absolute, so none can look like an option.
+        // `test` has no `--` terminator (it would be an operand); paths are absolute, so none can
+        // look like an option.
         val outputOk = runner(current.output.machine).run(listOf("test", "-s", current.output.path))
         when {
-            outputOk.exitCode == 1 -> fail("output is missing or empty: ${current.output.path}; original kept")
+            outputOk.exitCode == 1 ->
+                fail("output is missing or empty: ${current.output.path}; original kept")
             !outputOk.ok -> fail("could not verify output (${outputOk.errorText()}); original kept")
         }
     }
 
-    /** Removes the output's [OutputPlanner.TEMP_DIR] once empty; `rmdir` leaves it when other encodes are in it. Best effort. */
+    /**
+     * Removes the output's [OutputPlanner.TEMP_DIR] once empty; `rmdir` leaves it when other
+     * encodes are in it. Best effort.
+     */
     private suspend fun dropTempDir(current: Job) {
         if (!OutputPlanner.inTempDir(current.output.path)) return
         try {
-            runner(current.output.machine).run(listOf("rmdir", "--", PosixPath.parent(current.output.path)))
+            runner(current.output.machine)
+                .run(listOf("rmdir", "--", PosixPath.parent(current.output.path)))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -146,43 +200,63 @@ class ReviewActions(
         val leftover = dropReviewCopy(current)
         // Re-read: the job may have been removed meanwhile, and a stale copy would bring it back.
         val latest = store.get(current.id) ?: return current.copy(state = state, output = output)
-        val done = latest.copy(
-            state = state, output = output, finishedAt = clock(), reviewCopy = null, reviewInput = null,
-            // The scheduler retries cleanupPending jobs, which removes the job dir.
-            cleanupPending = latest.cleanupPending || leftover != null,
-            error = leftover?.let { "cleanup pending: local: cannot remove $it" } ?: latest.error,
-        )
+        val done =
+            latest.copy(
+                state = state,
+                output = output,
+                finishedAt = clock(),
+                reviewCopy = null,
+                reviewInput = null,
+                // The scheduler retries cleanupPending jobs, which removes the job dir.
+                cleanupPending = latest.cleanupPending || leftover != null,
+                error =
+                    leftover?.let { "cleanup pending: local: cannot remove $it" } ?: latest.error,
+            )
         store.upsert(done)
         return done
     }
 
-    /** Deletes the local worker job dir holding [Job.reviewCopy] and [Job.reviewInput]; returns the dir if it is still there. */
+    /**
+     * Deletes the local worker job dir holding [Job.reviewCopy] and [Job.reviewInput]; returns the
+     * dir if it is still there.
+     */
     private fun dropReviewCopy(job: Job): String? {
         val dir = job.workerJobDir ?: return null
-        if (job.reviewCopy == null || job.worker != Machine.Local || PosixPath.name(dir) != job.id) return null
+        if (job.reviewCopy == null || job.worker != Machine.Local || PosixPath.name(dir) != job.id)
+            return null
         val f = File(dir)
         return if (f.deleteRecursively() || !f.exists()) null else dir
     }
 
     private fun fail(message: String): Nothing = throw ReviewException(message)
 
-    /** Serialises actions per job and re-reads the stored job, so a stale copy or a double click cannot act twice. */
+    /**
+     * Serialises actions per job and re-reads the stored job, so a stale copy or a double click
+     * cannot act twice.
+     */
     private suspend fun guarded(id: String, block: suspend (Job) -> Job): Result<Job> =
-        locks.computeIfAbsent(id) { Mutex() }.withLock {
-            try {
-                val current = store.get(id) ?: fail("job no longer exists")
-                if (current.state != JobState.AwaitingReview) fail("job is ${current.state}, not AwaitingReview")
-                Result.success(block(current))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
+        locks
+            .computeIfAbsent(id) { Mutex() }
+            .withLock {
+                try {
+                    val current = store.get(id) ?: fail("job no longer exists")
+                    if (current.state != JobState.AwaitingReview)
+                        fail("job is ${current.state}, not AwaitingReview")
+                    Result.success(block(current))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
             }
-        }
 
     companion object {
-        /** Where [replace] puts the output: the original's folder and name, with the output's extension. */
-        fun replaceTarget(job: Job): Location = Location(job.source.machine, OutputPlanner.targetFor(job.source.path, job.output.path))
+        /**
+         * Where [replace] puts the output: the original's folder and name, with the output's
+         * extension.
+         */
+        fun replaceTarget(job: Job): Location =
+            Location(job.source.machine, OutputPlanner.targetFor(job.source.path, job.output.path))
     }
 }
 

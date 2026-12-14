@@ -7,10 +7,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -66,51 +66,85 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
             checkError = "Could not check existing files: ${e.message}"
         }
     }
-    val plan: List<PlannedOutput> = form.plan(existing.orEmpty(), remember(queued) { model.queuedOutputs() })
+    val plan: List<PlannedOutput> =
+        form.plan(existing.orEmpty(), remember(queued) { model.queuedOutputs() })
     // Probed inputs by path, filled in as each probe finishes; failures are left out.
     var probes by remember { mutableStateOf<Map<String, ProbeResult>>(emptyMap()) }
     var probing by remember { mutableStateOf(true) }
     val sample = remember(form) { form.inputs.take(PROBE_SAMPLE) }
     LaunchedEffect(form) {
         sample.forEach { e ->
-            model.ffprobe.probe(Location(form.source, e.path), e.size, e.mtimeMs).onSuccess { probes = probes + (e.path to it) }
+            model.ffprobe.probe(Location(form.source, e.path), e.size, e.mtimeMs).onSuccess {
+                probes = probes + (e.path to it)
+            }
         }
         probing = false
     }
     LaunchedEffect(form) {
         // A remote default worker is only connected on demand; start it so it can become eligible.
         form.preferredWorker?.let { m ->
-            if (statuses[m.id].let { it == null || it is MachineStatus.Offline }) model.machineService.connect(m)
+            if (statuses[m.id].let { it == null || it is MachineStatus.Offline })
+                model.machineService.connect(m)
         }
     }
-    val eligibility = { m: Machine -> form.workerEligibility(m, statuses[m.id], model.machineService.capabilities(m)) }
+    val eligibility = { m: Machine ->
+        form.workerEligibility(m, statuses[m.id], model.machineService.capabilities(m))
+    }
     val pool = remember(settings, machines) { model.autoPool().filter { it in machines } }
     LaunchedEffect(form.auto, pool) {
-        // Auto can only use connected machines: start connecting the pool when Auto is (or may become) selected.
+        // Auto can only use connected machines: start connecting the pool when Auto is (or may
+        // become) selected.
         if (form.auto || form.preferAuto) {
-            pool.forEach { m -> if (statuses[m.id].let { it == null || it is MachineStatus.Offline }) model.machineService.connect(m) }
+            pool.forEach { m ->
+                if (statuses[m.id].let { it == null || it is MachineStatus.Offline })
+                    model.machineService.connect(m)
+            }
         }
     }
     val autoReason = form.autoEligibility(pool, eligibility)
-    LaunchedEffect(statuses, machines, form.preset, pool) { form.ensureEligibleWorker(machines, form.autoEligibility(pool, eligibility), eligibility) }
+    LaunchedEffect(statuses, machines, form.preset, pool) {
+        form.ensureEligibleWorker(machines, form.autoEligibility(pool, eligibility), eligibility)
+    }
     val workerReason = if (form.auto) autoReason else eligibility(form.worker)
     val workerLabel = if (form.auto) "Auto" else form.worker.label()
-    val canEnqueue = existing != null && plan.none { it.conflict != null } && workerReason == null && plan.isNotEmpty()
+    val canEnqueue =
+        existing != null &&
+            plan.none { it.conflict != null } &&
+            workerReason == null &&
+            plan.isNotEmpty()
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Transcode ${form.inputs.size} file${if (form.inputs.size == 1) "" else "s"}") },
+        title = {
+            Text("Transcode ${form.inputs.size} file${if (form.inputs.size == 1) "" else "s"}")
+        },
         text = {
             Column(Modifier.width(720.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Picker(
-                        "Worker", workerLabel, listOf<Machine?>(null) + machines,
-                        { it?.label() ?: "Auto (${pool.size} machine${if (pool.size == 1) "" else "s"})" },
+                        "Worker",
+                        workerLabel,
+                        listOf<Machine?>(null) + machines,
+                        {
+                            it?.label()
+                                ?: "Auto (${pool.size} machine${if (pool.size == 1) "" else "s"})"
+                        },
                         { if (it == null) autoReason else eligibility(it) },
-                    ) { if (it == null) form.pickAuto() else form.pickWorker(it) }
-                    Picker("Preset", form.preset.name, settings.presets.ifEmpty { Settings().presets }, { it.name }, { null }) { form.preset = it }
+                    ) {
+                        if (it == null) form.pickAuto() else form.pickWorker(it)
+                    }
+                    Picker(
+                        "Preset",
+                        form.preset.name,
+                        settings.presets.ifEmpty { Settings().presets },
+                        { it.name },
+                        { null },
+                    ) {
+                        form.preset = it
+                    }
                 }
-                if (workerReason != null) Text("$workerLabel: $workerReason", color = MaterialTheme.colorScheme.error)
+                if (workerReason != null)
+                    Text("$workerLabel: $workerReason", color = MaterialTheme.colorScheme.error)
                 if (form.auto && workerReason == null) {
                     Text(
                         "Each job goes to the machine expected to finish it first, from measured encode and copy speeds.",
@@ -127,8 +161,10 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
                     Text("Force .mkv")
                 }
                 when {
-                    checkError != null -> Text(checkError!!, color = MaterialTheme.colorScheme.error)
-                    existing == null -> Text("Checking existing files…", style = MaterialTheme.typography.bodySmall)
+                    checkError != null ->
+                        Text(checkError!!, color = MaterialTheme.colorScheme.error)
+                    existing == null ->
+                        Text("Checking existing files…", style = MaterialTheme.typography.bodySmall)
                 }
                 LazyColumn(Modifier.heightIn(max = 280.dp).fillMaxWidth()) {
                     items(plan, key = { it.input }) { p ->
@@ -136,46 +172,75 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
                         Column(Modifier.fillMaxWidth()) {
                             Text(
                                 "${p.input.substringAfterLast('/')}  →  ${p.target.substringAfterLast('/')}",
-                                color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                color =
+                                    if (bad) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurface,
                                 style = MaterialTheme.typography.bodySmall,
                             )
-                            if (bad) Text("  ${p.conflict}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                            if (bad)
+                                Text(
+                                    "  ${p.conflict}",
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            Button(enabled = canEnqueue, onClick = {
-                model.scheduler.enqueue(form.toJobs(System.currentTimeMillis()))
-                onDismiss()
-            }) { Text("Enqueue") }
+            Button(
+                enabled = canEnqueue,
+                onClick = {
+                    model.scheduler.enqueue(form.toJobs(System.currentTimeMillis()))
+                    onDismiss()
+                },
+            ) {
+                Text("Enqueue")
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
 @Composable
-private fun Expectations(notes: List<zip.sadan.transcode.preset.Note>, probed: Int, total: Int, probing: Boolean) {
+private fun Expectations(
+    notes: List<zip.sadan.transcode.preset.Note>,
+    probed: Int,
+    total: Int,
+    probing: Boolean,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        val basis = when {
-            probing -> "reading files ($probed of ${minOf(total, PROBE_SAMPLE)})…"
-            probed == 0 -> "no file could be read"
-            probed == total -> "based on ${if (total == 1) "the selected file" else "all $total files"}"
-            else -> "based on $probed of $total files"
-        }
+        val basis =
+            when {
+                probing -> "reading files ($probed of ${minOf(total, PROBE_SAMPLE)})…"
+                probed == 0 -> "no file could be read"
+                probed == total ->
+                    "based on ${if (total == 1) "the selected file" else "all $total files"}"
+                else -> "based on $probed of $total files"
+            }
         Text("What to expect: $basis", style = MaterialTheme.typography.labelLarge)
         if (!probing && notes.isEmpty() && probed > 0) {
             Text("Nothing to flag for this preset.", style = MaterialTheme.typography.bodySmall)
         }
-        Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+            Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             notes.forEach { NoteLine(it.severity, it.text) }
         }
     }
 }
 
 @Composable
-internal fun <T> Picker(label: String, current: String, options: List<T>, text: (T) -> String, disabledReason: (T) -> String?, onPick: (T) -> Unit) {
+internal fun <T> Picker(
+    label: String,
+    current: String,
+    options: List<T>,
+    text: (T) -> String,
+    disabledReason: (T) -> String?,
+    onPick: (T) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { open = true }) { Text("$label: $current  ▾") }
@@ -185,7 +250,10 @@ internal fun <T> Picker(label: String, current: String, options: List<T>, text: 
                 DropdownMenuItem(
                     text = { Text(if (reason == null) text(o) else "${text(o)} ($reason)") },
                     enabled = reason == null,
-                    onClick = { onPick(o); open = false },
+                    onClick = {
+                        onPick(o)
+                        open = false
+                    },
                 )
             }
         }

@@ -7,6 +7,7 @@ kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
 kotest = "6.2.7"
 jbr-api = "1.12.0"
+ktfmt = "0.29.0"
 
 [libraries]
 compose-desktop = { module = "org.jetbrains.compose.desktop:desktop", version.ref = "composeMultiplatform" }
@@ -25,3 +26,4 @@ composeMultiplatform = { id = "org.jetbrains.compose", version.ref = "composeMul
 composeCompiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlinSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+ktfmt = { id = "com.ncorti.ktfmt.gradle", version.ref = "ktfmt" }

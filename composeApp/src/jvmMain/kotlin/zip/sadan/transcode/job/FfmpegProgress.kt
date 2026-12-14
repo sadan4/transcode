@@ -1,13 +1,24 @@
 package zip.sadan.transcode.job
 
-data class EncodeProgress(val outTimeMs: Long, val fps: Double?, val speed: Double?, val done: Boolean) {
-    /** Fraction of [durationSec] encoded, clamped to 0..1. Null when the duration is unknown or not positive. */
+data class EncodeProgress(
+    val outTimeMs: Long,
+    val fps: Double?,
+    val speed: Double?,
+    val done: Boolean,
+) {
+    /**
+     * Fraction of [durationSec] encoded, clamped to 0..1. Null when the duration is unknown or not
+     * positive.
+     */
     fun fraction(durationSec: Double?): Double? {
         if (durationSec == null || !(durationSec > 0.0)) return null
         return ((outTimeMs / 1000.0) / durationSec).coerceIn(0.0, 1.0)
     }
 
-    /** Remaining encode time in whole seconds, truncated toward zero. Null when fraction or speed is unknown. */
+    /**
+     * Remaining encode time in whole seconds, truncated toward zero. Null when fraction or speed is
+     * unknown.
+     */
     fun etaSeconds(durationSec: Double?): Long? {
         if (durationSec == null || fraction(durationSec) == null) return null
         val s = speed ?: return null
@@ -38,12 +49,13 @@ class FfmpegProgressParser {
             "fps" -> fps = value.toDoubleOrNull()
             "speed" -> speed = value.removeSuffix("x").toDoubleOrNull()
             "progress" -> {
-                val progress = EncodeProgress(
-                    outTimeMs = (outTimeUs ?: outTimeMsRaw ?: 0L) / 1000L,
-                    fps = fps,
-                    speed = speed,
-                    done = value == "end",
-                )
+                val progress =
+                    EncodeProgress(
+                        outTimeMs = (outTimeUs ?: outTimeMsRaw ?: 0L) / 1000L,
+                        fps = fps,
+                        speed = speed,
+                        done = value == "end",
+                    )
                 reset()
                 return progress
             }

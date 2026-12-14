@@ -29,10 +29,11 @@ class Player(
     }
 
     suspend fun play(location: Location) {
-        val target = when (location.machine) {
-            Machine.Local -> location.path
-            is Machine.Remote -> streamUrl(location)
-        }
+        val target =
+            when (location.machine) {
+                Machine.Local -> location.path
+                is Machine.Remote -> streamUrl(location)
+            }
         withContext(Dispatchers.IO) { launch(listOf("vlc", target)) }
     }
 
@@ -44,12 +45,18 @@ class Player(
 
     private suspend fun playPreferring(localCopy: String?, fallback: Location) {
         val local = localCopy?.takeIf { withContext(Dispatchers.IO) { File(it).isFile } }
-        if (local == null) play(fallback) else withContext(Dispatchers.IO) { launch(listOf("vlc", local)) }
+        if (local == null) play(fallback)
+        else withContext(Dispatchers.IO) { launch(listOf("vlc", local)) }
     }
 
     suspend fun downloadAndPlay(jobId: String, location: Location, onProgress: (Double?) -> Unit) {
         val dest = cacheDir(jobId).resolve(PosixPath.name(location.path))
-        transfer.copy(jobId, location, Location(Machine.Local, dest.toString()), onProgress = onProgress)
+        transfer.copy(
+            jobId,
+            location,
+            Location(Machine.Local, dest.toString()),
+            onProgress = onProgress,
+        )
         withContext(Dispatchers.IO) { launch(listOf("vlc", dest.toString())) }
     }
 
@@ -57,5 +64,6 @@ class Player(
         cacheDir(jobId).toFile().deleteRecursively()
     }
 
-    private fun cacheDir(jobId: String): Path = AppPaths.localCacheDir.resolve("review").resolve(jobId)
+    private fun cacheDir(jobId: String): Path =
+        AppPaths.localCacheDir.resolve("review").resolve(jobId)
 }

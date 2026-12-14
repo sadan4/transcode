@@ -7,26 +7,26 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import zip.sadan.transcode.fs.FileLister
+import zip.sadan.transcode.fs.LocalFileLister
+import zip.sadan.transcode.fs.RemoteFileLister
 import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobRunner
 import zip.sadan.transcode.job.PerfStats
-import zip.sadan.transcode.job.Work
 import zip.sadan.transcode.job.Scheduler
 import zip.sadan.transcode.job.Transfer
-import zip.sadan.transcode.review.Player
-import zip.sadan.transcode.review.ReviewActions
-import zip.sadan.transcode.review.StreamServer
-import zip.sadan.transcode.machine.DiskFree
-import zip.sadan.transcode.machine.MachineStatus
-import zip.sadan.transcode.store.JobStore
-import zip.sadan.transcode.fs.LocalFileLister
-import zip.sadan.transcode.fs.RemoteFileLister
+import zip.sadan.transcode.job.Work
 import zip.sadan.transcode.machine.AppPaths
 import zip.sadan.transcode.machine.Capabilities
+import zip.sadan.transcode.machine.DiskFree
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.machine.MachineService
+import zip.sadan.transcode.machine.MachineStatus
 import zip.sadan.transcode.probe.Ffprobe
+import zip.sadan.transcode.review.Player
+import zip.sadan.transcode.review.ReviewActions
+import zip.sadan.transcode.review.StreamServer
+import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
 import zip.sadan.transcode.ui.BrowserState
 
@@ -43,43 +43,65 @@ class AppModel(
 
     val jobStore = JobStore(configDir.resolve("jobs.json"))
     val perfStats = PerfStats(configDir.resolve("stats.json"))
-    val jobRunner = JobRunner(registry, settings, jobStore, machineService::capabilities, perf = perfStats)
-    val transfer = Transfer(
-        registry,
-        { Capabilities.rsyncUsable(machineService.capabilities(Machine.Local), machineService.capabilities(it)) },
-        { AppPaths.localCacheDir.resolve("hop").resolve(it).toString() },
-    )
+    val jobRunner =
+        JobRunner(registry, settings, jobStore, machineService::capabilities, perf = perfStats)
+    val transfer =
+        Transfer(
+            registry,
+            {
+                Capabilities.rsyncUsable(
+                    machineService.capabilities(Machine.Local),
+                    machineService.capabilities(it),
+                )
+            },
+            { AppPaths.localCacheDir.resolve("hop").resolve(it).toString() },
+        )
     private val streamServer = StreamServer(registry)
     val player = Player(registry, transfer, streamServer::url)
     // Through the scheduler: a job with cleanup pending is cleaned up before it leaves the queue.
-    val reviewActions: ReviewActions = ReviewActions(jobStore, registry, ffprobe, player, settings, removeJob = { scheduler.remove(it) })
-    val scheduler: Scheduler = Scheduler(
-        store = jobStore,
-        executor = jobRunner,
-        settings = settings,
-        isOnline = { machineService.status.value[it.id] is MachineStatus.Online },
-        freeBytes = { m -> freeBytes(m) },
-        scope = scope,
-        onJobFinished = { reviewActions.onFinished(it) },
-        connect = { m ->
-            val s = machineService.status.value[m.id]
-            if (s !is MachineStatus.Online && s != MachineStatus.Connecting) machineService.connect(m)
-        },
-        notOnlineReason = { m ->
-            when (machineService.status.value[m.id]) {
-                MachineStatus.Connecting -> "connecting"
-                is MachineStatus.Offline -> "offline"
-                else -> "not connected"
-            }
-        },
-        pool = { autoPool() },
-        canRun = { m, preset -> machineService.capabilities(m)?.let { caps -> preset.requiredEncoders().all { it in caps.encoders } } == true },
-        workOf = { job -> work(job) },
-        estimator = perfStats::estimator,
-    )
+    val reviewActions: ReviewActions =
+        ReviewActions(
+            jobStore,
+            registry,
+            ffprobe,
+            player,
+            settings,
+            removeJob = { scheduler.remove(it) },
+        )
+    val scheduler: Scheduler =
+        Scheduler(
+            store = jobStore,
+            executor = jobRunner,
+            settings = settings,
+            isOnline = { machineService.status.value[it.id] is MachineStatus.Online },
+            freeBytes = { m -> freeBytes(m) },
+            scope = scope,
+            onJobFinished = { reviewActions.onFinished(it) },
+            connect = { m ->
+                val s = machineService.status.value[m.id]
+                if (s !is MachineStatus.Online && s != MachineStatus.Connecting)
+                    machineService.connect(m)
+            },
+            notOnlineReason = { m ->
+                when (machineService.status.value[m.id]) {
+                    MachineStatus.Connecting -> "connecting"
+                    is MachineStatus.Offline -> "offline"
+                    else -> "not connected"
+                }
+            },
+            pool = { autoPool() },
+            canRun = { m, preset ->
+                machineService.capabilities(m)?.let { caps ->
+                    preset.requiredEncoders().all { it in caps.encoders }
+                } == true
+            },
+            workOf = { job -> work(job) },
+            estimator = perfStats::estimator,
+        )
 
     init {
-        // Connects the workers and sources of unfinished jobs, so queued jobs, re-attaches and cleanups can proceed.
+        // Connects the workers and sources of unfinished jobs, so queued jobs, re-attaches and
+        // cleanups can proceed.
         scheduler.start()
     }
 
@@ -94,37 +116,62 @@ class AppModel(
     /** Machines the Auto worker may use: enabled, with "Use for Auto" on. */
     fun autoPool(): List<Machine> {
         val s = settings.settings.value
-        return machineService.allMachines.value.filter { s.machineSettings(it).let { ms -> ms.enabled && ms.autoPool } }
+        return machineService.allMachines.value.filter {
+            s.machineSettings(it).let { ms -> ms.enabled && ms.autoPool }
+        }
     }
 
-    /** Pixel-seconds of the source's first video stream (cover art aside); null when it can't be probed. */
+    /**
+     * Pixel-seconds of the source's first video stream (cover art aside); null when it can't be
+     * probed.
+     */
     private suspend fun work(job: Job): Work? {
         val probe = ffprobe.probe(job.source).getOrNull() ?: return null
         val video = probe.mainVideo
         val duration = probe.format.durationSec
-        val pixels = if (video != null && duration != null) video.width!!.toDouble() * video.height!! * duration else null
+        val pixels =
+            if (video != null && duration != null)
+                video.width!!.toDouble() * video.height!! * duration
+            else null
         return Work(pixels, job.inputSize)
     }
 
-    /** Null when the machine's capabilities are unknown; throws when the check fails (the scheduler reports it). */
+    /**
+     * Null when the machine's capabilities are unknown; throws when the check fails (the scheduler
+     * reports it).
+     */
     private suspend fun freeBytes(m: Machine): Long? {
         val caps = machineService.capabilities(m) ?: return null
-        return DiskFree.freeBytes(registry.runner(m), caps.resolve(settings.settings.value.machineSettings(m).tempDir))
+        return DiskFree.freeBytes(
+            registry.runner(m),
+            caps.resolve(settings.settings.value.machineSettings(m).tempDir),
+        )
     }
 
-    /** Outputs of jobs that are not finished, or whose cleanup (which removes the partial next to the output) is
-     *  still pending; a new job must not target the same file. */
+    /**
+     * Outputs of jobs that are not finished, or whose cleanup (which removes the partial next to
+     * the output) is still pending; a new job must not target the same file.
+     */
     fun queuedOutputs(): Set<String> =
         jobStore.jobs.value
             .filter { !it.state.terminal || it.cleanupPending }
-            .map { it.output.path }.toSet()
+            .map { it.output.path }
+            .toSet()
 
     /** Which of [paths] exist on [machine]; the paths are passed as argv only. */
     suspend fun existingPaths(machine: Machine, paths: List<String>): Set<String> {
         if (paths.isEmpty()) return emptySet()
-        val r = registry.runner(machine).run(
-            listOf("sh", "-c", "for f; do [ -e \"\$f\" ] && printf '%s\\0' \"\$f\"; done; exit 0", "sh") + paths,
-        )
+        val r =
+            registry
+                .runner(machine)
+                .run(
+                    listOf(
+                        "sh",
+                        "-c",
+                        "for f; do [ -e \"\$f\" ] && printf '%s\\0' \"\$f\"; done; exit 0",
+                        "sh",
+                    ) + paths,
+                )
         check(r.ok) { r.stderr.trim().ifEmpty { "existence check exited with ${r.exitCode}" } }
         return r.stdout.split('\u0000').filter { it.isNotEmpty() }.toSet()
     }
@@ -132,19 +179,32 @@ class AppModel(
     private val browsers = ConcurrentHashMap<String, BrowserState>()
 
     /** A remote machine must be Online (capabilities known) before its browser is created. */
-    fun browser(machine: Machine): BrowserState = browsers.computeIfAbsent(machine.id) {
-        val initialDir = when (machine) {
-            Machine.Local -> System.getProperty("user.home")
-            is Machine.Remote -> checkNotNull(machineService.capabilities(machine)) { "${machine.id} is not online" }.home
+    fun browser(machine: Machine): BrowserState =
+        browsers.computeIfAbsent(machine.id) {
+            val initialDir =
+                when (machine) {
+                    Machine.Local -> System.getProperty("user.home")
+                    is Machine.Remote ->
+                        checkNotNull(machineService.capabilities(machine)) {
+                                "${machine.id} is not online"
+                            }
+                            .home
+                }
+            BrowserState(machine, lister(machine), scope, initialDir) {
+                settings.settings.value.videoExtensions.map { it.lowercase() }.toSet()
+            }
         }
-        BrowserState(machine, lister(machine), scope, initialDir) { settings.settings.value.videoExtensions.map { it.lowercase() }.toSet() }
-    }
 
-    fun lister(machine: Machine): FileLister = when (machine) {
-        Machine.Local -> LocalFileLister()
-        is Machine.Remote -> RemoteFileLister(
-            registry.runner(machine),
-            checkNotNull(machineService.capabilities(machine)) { "${machine.id} is not online" }.gnuFind,
-        )
-    }
+    fun lister(machine: Machine): FileLister =
+        when (machine) {
+            Machine.Local -> LocalFileLister()
+            is Machine.Remote ->
+                RemoteFileLister(
+                    registry.runner(machine),
+                    checkNotNull(machineService.capabilities(machine)) {
+                            "${machine.id} is not online"
+                        }
+                        .gnuFind,
+                )
+        }
 }

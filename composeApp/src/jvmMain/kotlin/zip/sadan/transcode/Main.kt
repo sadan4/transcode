@@ -21,13 +21,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import java.awt.Dimension
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import zip.sadan.transcode.ui.App
 import zip.sadan.transcode.ui.WindowFrame
-import java.awt.Dimension
 
 private const val SHUTDOWN_TIMEOUT_MS = 15_000L
 
@@ -59,10 +59,18 @@ fun main() = application {
     }
 
     val icon = remember {
-        AppModel::class.java.getResourceAsStream("/transcode.svg")!!.use { loadSvgPainter(it, Density(1f)) }
+        AppModel::class.java.getResourceAsStream("/transcode.svg")!!.use {
+            loadSvgPainter(it, Density(1f))
+        }
     }
 
-    Window(title = "Transcode", icon = icon, state = windowState, undecorated = true, onCloseRequest = requestClose) {
+    Window(
+        title = "Transcode",
+        icon = icon,
+        state = windowState,
+        undecorated = true,
+        onCloseRequest = requestClose,
+    ) {
         LaunchedEffect(Unit) { window.minimumSize = Dimension(640, 400) }
         MaterialTheme(colorScheme = darkColorScheme()) {
             WindowFrame(windowState, title = "Transcode", onCloseRequest = requestClose) {
@@ -70,7 +78,8 @@ fun main() = application {
                 val running by model.scheduler.runningCount.collectAsState()
                 // Nothing left to protect: close without asking.
                 LaunchedEffect(running, confirmClose, closing) {
-                    if (confirmClose && !closing && running == 0) shutdownAndExit(cancelEncodes = false)
+                    if (confirmClose && !closing && running == 0)
+                        shutdownAndExit(cancelEncodes = false)
                 }
                 if (confirmClose) {
                     val n = running
@@ -80,17 +89,30 @@ fun main() = application {
                         text = {
                             Text(
                                 if (closing) "Shutting down…"
-                                else "Encodes can keep running on their workers and be re-attached next launch. Jobs mid-transfer restart next launch.",
+                                else
+                                    "Encodes can keep running on their workers and be re-attached next launch. Jobs mid-transfer restart next launch.",
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         },
                         confirmButton = {
-                            Button(enabled = !closing, onClick = { shutdownAndExit(cancelEncodes = false) }) { Text("Keep encodes running") }
+                            Button(
+                                enabled = !closing,
+                                onClick = { shutdownAndExit(cancelEncodes = false) },
+                            ) {
+                                Text("Keep encodes running")
+                            }
                         },
                         dismissButton = {
                             Row {
-                                TextButton(enabled = !closing, onClick = { shutdownAndExit(cancelEncodes = true) }) { Text("Cancel all") }
-                                TextButton(enabled = !closing, onClick = { confirmClose = false }) { Text("Back") }
+                                TextButton(
+                                    enabled = !closing,
+                                    onClick = { shutdownAndExit(cancelEncodes = true) },
+                                ) {
+                                    Text("Cancel all")
+                                }
+                                TextButton(enabled = !closing, onClick = { confirmClose = false }) {
+                                    Text("Back")
+                                }
                             }
                         },
                     )

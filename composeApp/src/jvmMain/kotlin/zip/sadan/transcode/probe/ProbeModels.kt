@@ -16,8 +16,11 @@ data class ProbeFormat(
     @SerialName("bit_rate") val bitRate: String? = null,
     val tags: Map<String, String> = emptyMap(),
 ) {
-    val durationSec: Double? get() = duration?.toDoubleOrNull()
-    val sizeBytes: Long? get() = size?.toLongOrNull()
+    val durationSec: Double?
+        get() = duration?.toDoubleOrNull()
+
+    val sizeBytes: Long?
+        get() = size?.toLongOrNull()
 }
 
 @Serializable
@@ -56,28 +59,38 @@ data class ProbeStream(
             val den = if (parts.size > 1) parts[1].toDoubleOrNull() ?: return null else 1.0
             return if (den == 0.0 || num == 0.0) null else num / den
         }
-    val language: String? get() = tag("language")
-    val title: String? get() = tag("title")
+
+    val language: String?
+        get() = tag("language")
+
+    val title: String?
+        get() = tag("title")
 
     /** Looks up a tag ignoring case, since Matroska writers disagree on `title` vs `TITLE`. */
-    fun tag(name: String): String? = tags.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.takeIf { it.isNotBlank() }
+    fun tag(name: String): String? =
+        tags.entries
+            .firstOrNull { it.key.equals(name, ignoreCase = true) }
+            ?.value
+            ?.takeIf { it.isNotBlank() }
 
     fun summary(): String {
-        val letter = when (codecType) {
-            "video" -> "V"
-            "audio" -> "A"
-            "subtitle" -> "S"
-            "data" -> "D"
-            "attachment" -> "T"
-            else -> "?"
-        }
+        val letter =
+            when (codecType) {
+                "video" -> "V"
+                "audio" -> "A"
+                "subtitle" -> "S"
+                "data" -> "D"
+                "attachment" -> "T"
+                else -> "?"
+            }
         val parts = mutableListOf("$letter$index", codecName, profile)
         when (codecType) {
             "video" -> {
                 if (width != null && height != null) parts += "${width}x$height"
                 parts += fps?.let { formatFps(it) + "fps" }
                 parts += pixFmt
-                if (colorTransfer == "smpte2084" || colorTransfer == "arib-std-b67") parts += "HDR($colorTransfer)"
+                if (colorTransfer == "smpte2084" || colorTransfer == "arib-std-b67")
+                    parts += "HDR($colorTransfer)"
             }
             "audio" -> {
                 parts += channels?.let { "${it}ch" }
@@ -93,8 +106,7 @@ data class ProbeStream(
         BigDecimal(v).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 }
 
-@Serializable
-data class ProbeSideData(@SerialName("side_data_type") val type: String? = null)
+@Serializable data class ProbeSideData(@SerialName("side_data_type") val type: String? = null)
 
 @Serializable
 data class ProbeChapter(
@@ -112,7 +124,10 @@ data class ProbeResult(
     /** The first video stream with a size, cover art aside. */
     val mainVideo: ProbeStream?
         get() = streams.firstOrNull {
-            it.codecType == "video" && it.width != null && it.height != null && it.disposition["attached_pic"] != 1
+            it.codecType == "video" &&
+                it.width != null &&
+                it.height != null &&
+                it.disposition["attached_pic"] != 1
         }
 }
 

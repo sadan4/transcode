@@ -2,14 +2,20 @@ package zip.sadan.transcode.ui
 
 object FuzzyMatch {
     /**
-     * Best match for [query] among [names], ignoring case. Better matches first: a prefix in the same case, a prefix in
-     * any case, a substring (earlier is better), then the letters of [query] in order with gaps (tighter is better).
-     * Ties keep the order of [names]. Null when nothing matches.
+     * Best match for [query] among [names], ignoring case. Better matches first: a prefix in the
+     * same case, a prefix in any case, a substring (earlier is better), then the letters of [query]
+     * in order with gaps (tighter is better). Ties keep the order of [names]. Null when nothing
+     * matches.
      */
     fun best(query: String, names: List<String>): String? =
-        names.withIndex()
+        names
+            .withIndex()
             .mapNotNull { (i, name) -> score(query, name)?.let { Triple(it, i, name) } }
-            .minWithOrNull(compareBy<Triple<Score, Int, String>> { it.first.tier }.thenBy { it.first.cost }.thenBy { it.second })
+            .minWithOrNull(
+                compareBy<Triple<Score, Int, String>> { it.first.tier }
+                    .thenBy { it.first.cost }
+                    .thenBy { it.second },
+            )
             ?.third
 
     private data class Score(val tier: Int, val cost: Int)
@@ -22,7 +28,10 @@ object FuzzyMatch {
         return tightestSpan(query, name)?.let { Score(3, it) }
     }
 
-    /** Length of the shortest stretch of [name] holding the letters of [query] in order, ignoring case. */
+    /**
+     * Length of the shortest stretch of [name] holding the letters of [query] in order, ignoring
+     * case.
+     */
     private fun tightestSpan(query: String, name: String): Int? {
         var best: Int? = null
         for (start in name.indices) {

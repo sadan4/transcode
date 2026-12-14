@@ -1,7 +1,8 @@
 package zip.sadan.transcode.machine
 
 class LocalRunner : CommandRunner {
-    override val machine: Machine get() = Machine.Local
+    override val machine: Machine
+        get() = Machine.Local
 
     override suspend fun run(args: List<String>): CommandResult = runToCompletion(args)
 

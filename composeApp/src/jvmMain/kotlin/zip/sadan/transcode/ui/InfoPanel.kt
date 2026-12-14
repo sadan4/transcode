@@ -37,8 +37,11 @@ import zip.sadan.transcode.probe.ProbeStream
 /** What the info panel shows for the focused browser entry. */
 sealed interface ProbeState {
     data object Idle : ProbeState
+
     data class Loading(val name: String) : ProbeState
+
     data class Failed(val name: String, val message: String) : ProbeState
+
     data class Loaded(val result: ProbeResult) : ProbeState
 }
 
@@ -48,16 +51,28 @@ fun InfoPanel(state: ProbeState, modifier: Modifier = Modifier) {
     var raw by remember { mutableStateOf(false) }
     Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when (state) {
-            ProbeState.Idle -> Placeholder("No file selected", "Click a video file to see its container, streams and languages.")
+            ProbeState.Idle ->
+                Placeholder(
+                    "No file selected",
+                    "Click a video file to see its container, streams and languages.",
+                )
             is ProbeState.Loading -> {
                 Header(state.name, "Running ffprobe…")
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             is ProbeState.Failed -> {
                 Header(state.name, null)
-                Text("ffprobe could not read this file", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                Text(
+                    "ffprobe could not read this file",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
                 SelectionContainer {
-                    Text(state.message, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    Text(
+                        state.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
                 }
             }
             is ProbeState.Loaded -> Loaded(state.result, raw, { raw = it }, Modifier.weight(1f))
@@ -68,15 +83,28 @@ fun InfoPanel(state: ProbeState, modifier: Modifier = Modifier) {
 @Composable
 private fun Placeholder(title: String, body: String) {
     Text(title, style = MaterialTheme.typography.titleMedium)
-    Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(
+        body,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
 private fun Header(name: String, subtitle: String?) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(
+            name,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
         if (subtitle != null) {
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -86,8 +114,20 @@ private fun Loaded(probe: ProbeResult, raw: Boolean, onRaw: (Boolean) -> Unit, m
     val name = probe.format.filename?.substringAfterLast('/') ?: "Unnamed file"
     Header(name, ProbeDetails.streamCounts(probe.streams))
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        SegmentedButton(selected = !raw, onClick = { onRaw(false) }, shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("Details") }
-        SegmentedButton(selected = raw, onClick = { onRaw(true) }, shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("Raw JSON") }
+        SegmentedButton(
+            selected = !raw,
+            onClick = { onRaw(false) },
+            shape = SegmentedButtonDefaults.itemShape(0, 2),
+        ) {
+            Text("Details")
+        }
+        SegmentedButton(
+            selected = raw,
+            onClick = { onRaw(true) },
+            shape = SegmentedButtonDefaults.itemShape(1, 2),
+        ) {
+            Text("Raw JSON")
+        }
     }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         SelectionContainer {
@@ -106,18 +146,26 @@ private fun Details(probe: ProbeResult) {
         Section("File") {
             Card { FieldList(ProbeDetails.overview(probe)) }
         }
-        probe.streams.groupBy(ProbeDetails::kindOf).entries.sortedBy { it.key.ordinal }.forEach { (kind, streams) ->
-            Section(kind.heading) {
-                streams.forEach { StreamCard(it, probe.format) }
+        probe.streams
+            .groupBy(ProbeDetails::kindOf)
+            .entries
+            .sortedBy { it.key.ordinal }
+            .forEach { (kind, streams) ->
+                Section(kind.heading) {
+                    streams.forEach { StreamCard(it, probe.format) }
+                }
             }
-        }
     }
 }
 
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
         content()
     }
 }
@@ -129,7 +177,9 @@ private fun Card(content: @Composable () -> Unit) {
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            content()
+        }
     }
 }
 
@@ -138,12 +188,23 @@ private fun Card(content: @Composable () -> Unit) {
 private fun StreamCard(s: ProbeStream, file: ProbeFormat) {
     Card {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(ProbeDetails.headline(s), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            Text("#${s.index}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                ProbeDetails.headline(s),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                "#${s.index}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         val flags = ProbeDetails.flags(s)
         if (flags.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 flags.forEach { Flag(it) }
             }
         }
@@ -153,7 +214,10 @@ private fun StreamCard(s: ProbeStream, file: ProbeFormat) {
 
 @Composable
 private fun Flag(label: String) {
-    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+    ) {
         Text(
             label,
             Modifier.padding(horizontal = 8.dp, vertical = 2.dp),

@@ -31,7 +31,6 @@ import kotlinx.coroutines.launch
 import zip.sadan.transcode.AppModel
 import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobState
-import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.probe.ProbeResult
 import zip.sadan.transcode.review.ReviewActions
@@ -39,7 +38,11 @@ import zip.sadan.transcode.review.VerifyReport
 
 private val WARNING = Color(0xFFFFB300)
 
-private class ReviewData(val input: ProbeResult?, val output: ProbeResult?, val report: Result<VerifyReport>)
+private class ReviewData(
+    val input: ProbeResult?,
+    val output: ProbeResult?,
+    val report: Result<VerifyReport>,
+)
 
 @Composable
 fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
@@ -61,7 +64,8 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
     /** Runs [block], showing any failure inline. */
     fun act(durable: Boolean = false, block: suspend () -> Unit) {
         error = null
-        val run: (suspend () -> Unit) -> Unit = if (durable) model::launch else { b -> scope.launch { b() } }
+        val run: (suspend () -> Unit) -> Unit =
+            if (durable) model::launch else { b -> scope.launch { b() } }
         run {
             try {
                 block()
@@ -90,32 +94,76 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
         onDismissRequest = { if (!busy) onClose() },
         title = { Text("Review: ${job.output.path.substringAfterLast('/')}") },
         text = {
-            Column(Modifier.widthIn(min = 560.dp).heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.widthIn(min = 560.dp)
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 val d = data
                 if (d == null) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Side("Original (${job.source.machine.label()})", d.input, d.report.getOrNull()?.inputSize, Modifier.weight(1f))
-                        Side("Output (${job.output.machine.label()})", d.output, d.report.getOrNull()?.outputSize, Modifier.weight(1f))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Side(
+                            "Original (${job.source.machine.label()})",
+                            d.input,
+                            d.report.getOrNull()?.inputSize,
+                            Modifier.weight(1f),
+                        )
+                        Side(
+                            "Output (${job.output.machine.label()})",
+                            d.output,
+                            d.report.getOrNull()?.outputSize,
+                            Modifier.weight(1f),
+                        )
                     }
                     d.report.getOrNull()?.let { r ->
-                        Text(String.format(Locale.ROOT, "Saved %.1f%%", r.savedPercent), style = MaterialTheme.typography.titleSmall)
-                        if (r.issues.isEmpty()) Text("No issues found", style = MaterialTheme.typography.bodySmall)
-                        r.issues.forEach { Text("⚠ ${it.message}", color = WARNING, style = MaterialTheme.typography.bodyMedium) }
+                        Text(
+                            String.format(Locale.ROOT, "Saved %.1f%%", r.savedPercent),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        if (r.issues.isEmpty())
+                            Text("No issues found", style = MaterialTheme.typography.bodySmall)
+                        r.issues.forEach {
+                            Text(
+                                "⚠ ${it.message}",
+                                color = WARNING,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                     }
-                    d.report.exceptionOrNull()?.let { Text(it.message ?: it.toString(), color = MaterialTheme.colorScheme.error) }
+                    d.report.exceptionOrNull()?.let {
+                        Text(it.message ?: it.toString(), color = MaterialTheme.colorScheme.error)
+                    }
                 }
                 if (downloadActive) {
                     val p = downloading
                     if (p == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else LinearProgressIndicator(progress = { p.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    else
+                        LinearProgressIndicator(
+                            progress = { p.toFloat().coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                error?.let {
+                    Text(
+                        it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 @OptIn(ExperimentalLayoutApi::class)
                 FlowRow {
-                    TextButton(onClick = { act { model.player.playOutput(job) } }) { Text("Play output") }
-                    TextButton(onClick = { act { model.player.playOriginal(job) } }) { Text("Play original") }
+                    TextButton(onClick = { act { model.player.playOutput(job) } }) {
+                        Text("Play output")
+                    }
+                    TextButton(onClick = { act { model.player.playOriginal(job) } }) {
+                        Text("Play original")
+                    }
                     if (job.output.machine is Machine.Remote && job.reviewCopy == null) {
                         TextButton(
                             enabled = !downloadActive,
@@ -124,13 +172,17 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
                                 downloadActive = true
                                 act {
                                     try {
-                                        model.player.downloadAndPlay(job.id, job.output) { downloading = it }
+                                        model.player.downloadAndPlay(job.id, job.output) {
+                                            downloading = it
+                                        }
                                     } finally {
                                         downloadActive = false
                                     }
                                 }
                             },
-                        ) { Text("Download & play output") }
+                        ) {
+                            Text("Download & play output")
+                        }
                     }
                 }
             }
@@ -141,9 +193,14 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
                     Text("Reject", color = MaterialTheme.colorScheme.error)
                 }
                 TextButton(
-                    enabled = !busy && job.state == JobState.AwaitingReview && job.source.machine == job.output.machine,
+                    enabled =
+                        !busy &&
+                            job.state == JobState.AwaitingReview &&
+                            job.source.machine == job.output.machine,
                     onClick = { confirmReplace = true },
-                ) { Text("Replace original") }
+                ) {
+                    Text("Replace original")
+                }
             }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Close") } },
@@ -152,12 +209,21 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirmReject = false },
             title = { Text("Reject this encode?") },
-            text = { Text("Delete the encoded output ${job.output.machine.label()}: ${job.output.path}? The original is kept.") },
+            text = {
+                Text(
+                    "Delete the encoded output ${job.output.machine.label()}: ${job.output.path}? The original is kept.",
+                )
+            },
             confirmButton = {
-                TextButton(enabled = !busy, onClick = {
-                    confirmReject = false
-                    decide { model.reviewActions.reject(job) }
-                }) { Text("Delete output", color = MaterialTheme.colorScheme.error) }
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        confirmReject = false
+                        decide { model.reviewActions.reject(job) }
+                    },
+                ) {
+                    Text("Delete output", color = MaterialTheme.colorScheme.error)
+                }
             },
             dismissButton = { TextButton(onClick = { confirmReject = false }) { Text("Cancel") } },
         )
@@ -169,16 +235,29 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
             title = { Text("Replace the original?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("The original is permanently deleted and the encoded output takes its place.")
-                    Text("Delete ${job.source.machine.label()}: ${job.source.path}", style = MaterialTheme.typography.bodySmall)
-                    Text("Move ${job.output.path}\nto ${target.path}", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "The original is permanently deleted and the encoded output takes its place.",
+                    )
+                    Text(
+                        "Delete ${job.source.machine.label()}: ${job.source.path}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "Move ${job.output.path}\nto ${target.path}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             },
             confirmButton = {
-                TextButton(enabled = !busy, onClick = {
-                    confirmReplace = false
-                    decide { model.reviewActions.replace(job) }
-                }) { Text("Replace original", color = MaterialTheme.colorScheme.error) }
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        confirmReplace = false
+                        decide { model.reviewActions.replace(job) }
+                    },
+                ) {
+                    Text("Replace original", color = MaterialTheme.colorScheme.error)
+                }
             },
             dismissButton = { TextButton(onClick = { confirmReplace = false }) { Text("Cancel") } },
         )
@@ -193,8 +272,14 @@ private fun Side(title: String, probe: ProbeResult?, size: Long?, modifier: Modi
             Text("probe failed", color = WARNING, style = MaterialTheme.typography.bodySmall)
             return
         }
-        Text("Size: ${(size ?: probe.format.sizeBytes)?.takeIf { it > 0 }?.let(::formatBytes) ?: "unknown"}", style = MaterialTheme.typography.bodySmall)
-        Text("Duration: ${probe.format.durationSec?.takeIf { it.isFinite() }?.let(::formatDuration) ?: "unknown"}", style = MaterialTheme.typography.bodySmall)
+        Text(
+            "Size: ${(size ?: probe.format.sizeBytes)?.takeIf { it > 0 }?.let(::formatBytes) ?: "unknown"}",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            "Duration: ${probe.format.durationSec?.takeIf { it.isFinite() }?.let(::formatDuration) ?: "unknown"}",
+            style = MaterialTheme.typography.bodySmall,
+        )
         probe.streams.forEach { Text(it.summary(), style = MaterialTheme.typography.bodySmall) }
     }
 }

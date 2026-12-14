@@ -13,8 +13,10 @@ enum class JobState {
     /** Source copied into the worker job dir and probed; waits for an encode slot. */
     Staged,
     Encoding,
-    /** ffmpeg exited 0; the output waits in the worker job dir (encodePid kept) for its stage-out. With an error set,
-     *  an earlier stage-out failed and is retried later. */
+    /**
+     * ffmpeg exited 0; the output waits in the worker job dir (encodePid kept) for its stage-out.
+     * With an error set, an earlier stage-out failed and is retried later.
+     */
     Encoded,
     StagingOut,
     AwaitingReview,
@@ -22,22 +24,29 @@ enum class JobState {
     Rejected,
     Failed,
     Cancelled,
-    Interrupted,
-    ;
+    Interrupted;
 
-    val active get() = this in setOf(StagingIn, Encoding, StagingOut)
-    val terminal get() = this in setOf(Accepted, Rejected, Failed, Cancelled)
+    val active
+        get() = this in setOf(StagingIn, Encoding, StagingOut)
+
+    val terminal
+        get() = this in setOf(Accepted, Rejected, Failed, Cancelled)
 }
 
 @Serializable
 data class Job(
     val id: String,
     val source: Location,
-    /** For an [auto] job still waiting to leave the queue, a placeholder (the source machine) until the scheduler binds
-     *  it to the machine the [Balancer] picks. */
+    /**
+     * For an [auto] job still waiting to leave the queue, a placeholder (the source machine) until
+     * the scheduler binds it to the machine the [Balancer] picks.
+     */
     val worker: Machine,
     val preset: Preset,
-    /** On the source machine: in an [OutputPlanner.TEMP_DIR] next to the original until review replaces it. */
+    /**
+     * On the source machine: in an [OutputPlanner.TEMP_DIR] next to the original until review
+     * replaces it.
+     */
     val output: Location,
     val state: JobState = JobState.Queued,
     /** Absolute, on the worker. */
@@ -61,20 +70,32 @@ data class Job(
     val encodePid: Long? = null,
     /** Cancel/cleanup couldn't reach the worker yet. */
     val cleanupPending: Boolean = false,
-    /** Stage-out issued `mv -n partial final`: if the partial is now gone and the final exists, the move went
-     *  through (lets a re-attach after a crash or connection drop adopt its own output). */
+    /**
+     * Stage-out issued `mv -n partial final`: if the partial is now gone and the final exists, the
+     * move went through (lets a re-attach after a crash or connection drop adopt its own output).
+     */
     val finalMoveStarted: Boolean = false,
-    /** Local worker only: the encode output, kept in the worker job dir for playback until the review ends
-     *  (accept, reject or remove deletes the job dir). */
+    /**
+     * Local worker only: the encode output, kept in the worker job dir for playback until the
+     * review ends (accept, reject or remove deletes the job dir).
+     */
     val reviewCopy: String? = null,
-    /** Local worker only: the staged copy of a remote source, kept next to [reviewCopy] for comparison. */
+    /**
+     * Local worker only: the staged copy of a remote source, kept next to [reviewCopy] for
+     * comparison.
+     */
     val reviewInput: String? = null,
     val createdAt: Long,
     val finishedAt: Long? = null,
-    /** The scheduler picks the worker when the job leaves the queue (see [Balancer]); it keeps that worker after. */
+    /**
+     * The scheduler picks the worker when the job leaves the queue (see [Balancer]); it keeps that
+     * worker after.
+     */
     val auto: Boolean = false,
-    /** Set while a Staged job is moved: it is Queued + cleanupPending on its old worker, and once that cleanup is done
-     *  the scheduler rebinds it to this worker. */
+    /**
+     * Set while a Staged job is moved: it is Queued + cleanupPending on its old worker, and once
+     * that cleanup is done the scheduler rebinds it to this worker.
+     */
     val pendingWorker: Machine? = null,
 ) {
     fun withLog(lines: List<String>): Job = copy(log = lines.takeLast(MAX_LOG_LINES))
@@ -85,26 +106,37 @@ data class Job(
 }
 
 /** One executor run: what a job does next, and which slot it holds while doing it. */
-enum class Phase { StageIn, Encode, StageOut }
+enum class Phase {
+    StageIn,
+    Encode,
+    StageOut,
+}
 
 /** The source must be copied to the worker (and the output copied back across machines). */
-val Job.needsCopy: Boolean get() = source.machine != worker
+val Job.needsCopy: Boolean
+    get() = source.machine != worker
 
-/** The phase a job that isn't running starts next; null when it has none (finished, failed, mid-phase, ...). */
-fun Job.nextPhase(): Phase? = when (state) {
-    JobState.Queued, JobState.BlockedLowDisk -> if (needsCopy) Phase.StageIn else Phase.Encode
-    JobState.Staged -> Phase.Encode
-    JobState.Encoding -> if (encodePid != null) Phase.Encode else null
-    JobState.Encoded -> Phase.StageOut
-    else -> null
-}
+/**
+ * The phase a job that isn't running starts next; null when it has none (finished, failed,
+ * mid-phase, ...).
+ */
+fun Job.nextPhase(): Phase? =
+    when (state) {
+        JobState.Queued,
+        JobState.BlockedLowDisk -> if (needsCopy) Phase.StageIn else Phase.Encode
+        JobState.Staged -> Phase.Encode
+        JobState.Encoding -> if (encodePid != null) Phase.Encode else null
+        JobState.Encoded -> Phase.StageOut
+        else -> null
+    }
 
 /** Copies between machines hold a transfer slot; encodes and same-machine copies don't. */
-fun Job.usesTransferSlot(phase: Phase): Boolean = when (phase) {
-    Phase.StageIn -> true
-    Phase.Encode -> false
-    Phase.StageOut -> needsCopy
-}
+fun Job.usesTransferSlot(phase: Phase): Boolean =
+    when (phase) {
+        Phase.StageIn -> true
+        Phase.Encode -> false
+        Phase.StageOut -> needsCopy
+    }
 
 data class JobProgress(
     val phase: JobState,

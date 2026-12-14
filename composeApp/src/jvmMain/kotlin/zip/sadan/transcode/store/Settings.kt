@@ -39,7 +39,8 @@ data class Settings(
     /** Machine whose tab is selected at startup; null selects Local. */
     val startupMachine: Machine? = null,
     val presets: List<Preset> = listOf(Preset.DEFAULT),
-    val videoExtensions: List<String> = listOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "wmv", "flv"),
+    val videoExtensions: List<String> =
+        listOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "wmv", "flv"),
     val autoAccept: Boolean = false,
     /** Drops a job from the queue once its original is replaced. */
     val removeReplaced: Boolean = false,
@@ -84,7 +85,12 @@ class SettingsStore(private val file: Path) {
         val tmp = Files.createTempFile(dir, file.fileName.toString(), ".tmp")
         try {
             Files.writeString(tmp, json.encodeToString(Settings.serializer(), s))
-            Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            Files.move(
+                tmp,
+                file,
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
         } finally {
             Files.deleteIfExists(tmp)
         }

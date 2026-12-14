@@ -3,8 +3,8 @@ package zip.sadan.transcode.ui
 import androidx.compose.ui.state.ToggleableState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -34,9 +34,10 @@ class BrowserState(
     private val selectionRootState = MutableStateFlow<String?>(null)
     private val focusedState = MutableStateFlow<FileEntry?>(null)
 
-    /** Path of the entry last focused or toggled in the current dir; where a [toggleRange] starts. */
-    @Volatile
-    private var anchor: String? = null
+    /**
+     * Path of the entry last focused or toggled in the current dir; where a [toggleRange] starts.
+     */
+    @Volatile private var anchor: String? = null
     private val showAllState = MutableStateFlow(false)
     private val showHiddenState = MutableStateFlow(false)
     private val busyState = MutableStateFlow(false)
@@ -62,14 +63,24 @@ class BrowserState(
     val showHiddenFlow: StateFlow<Boolean> = showHiddenState
     val sort: StateFlow<Sort> = sortState
 
-    /** Computed folder sizes by path; a null value means computing it failed. Missing folders are not computed yet. */
+    /**
+     * Computed folder sizes by path; a null value means computing it failed. Missing folders are
+     * not computed yet.
+     */
     val dirSizes: StateFlow<Map<String, Long?>> = dirSizesState
 
-    enum class SortKey { Name, Size, Modified }
+    enum class SortKey {
+        Name,
+        Size,
+        Modified,
+    }
 
     data class Sort(val key: SortKey, val descending: Boolean)
 
-    /** Directory that was current when the selection went from empty to non-empty; null when nothing is selected. */
+    /**
+     * Directory that was current when the selection went from empty to non-empty; null when nothing
+     * is selected.
+     */
     val selectionRoot: StateFlow<String?> = selectionRootState
 
     var showAll: Boolean
@@ -92,15 +103,22 @@ class BrowserState(
     }
 
     /**
-     * Sorts by [key]; picking the current key again flips the direction. Name starts ascending, the others descending.
-     * Sorting by size computes the sizes of the listed folders in the background, and folders sort among the files.
+     * Sorts by [key]; picking the current key again flips the direction. Name starts ascending, the
+     * others descending. Sorting by size computes the sizes of the listed folders in the
+     * background, and folders sort among the files.
      */
     fun sortBy(key: SortKey) {
-        sortState.update { if (it.key == key) it.copy(descending = !it.descending) else Sort(key, descending = key != SortKey.Name) }
+        sortState.update {
+            if (it.key == key) it.copy(descending = !it.descending)
+            else Sort(key, descending = key != SortKey.Name)
+        }
         applyFilter()
     }
 
-    /** Lists [dir]; a leading `~` expands to [home]. A path that is still not absolute only sets [error]. */
+    /**
+     * Lists [dir]; a leading `~` expands to [home]. A path that is still not absolute only sets
+     * [error].
+     */
     fun open(path: String) {
         val dir = PosixPath.expandHome(path, home)
         if (!dir.startsWith("/")) {
@@ -108,7 +126,8 @@ class BrowserState(
             return
         }
         completer.clear()
-        if (dir == dirState.value) dirSizesState.update { m -> m.filterKeys { PosixPath.parent(it) != dir } }
+        if (dir == dirState.value)
+            dirSizesState.update { m -> m.filterKeys { PosixPath.parent(it) != dir } }
         sizeJob.cancel()
         sizeJob = SupervisorJob(scope.coroutineContext[Job])
         sizing.clear()
@@ -147,14 +166,20 @@ class BrowserState(
         if (path in cur) {
             setSelection(cur - path)
         } else {
-            addToSelection(listOf(rawEntries.value.firstOrNull { it.path == path } ?: FileEntry(PosixPath.name(path), path, false, 0, 0)))
+            addToSelection(
+                listOf(
+                    rawEntries.value.firstOrNull { it.path == path }
+                        ?: FileEntry(PosixPath.name(path), path, false, 0, 0),
+                ),
+            )
         }
     }
 
     /**
-     * Shift-click: gives every listed file from the anchor (the entry last focused or toggled) to [path] the state
-     * [path] does not have now, so the range is selected unless [path] already was. Folders in the range are skipped.
-     * Without an anchor in the listing it is a plain [toggle], which a folder ignores.
+     * Shift-click: gives every listed file from the anchor (the entry last focused or toggled) to
+     * [path] the state [path] does not have now, so the range is selected unless [path] already
+     * was. Folders in the range are skipped. Without an anchor in the listing it is a plain
+     * [toggle], which a folder ignores.
      */
     fun toggleRange(path: String) {
         val list = entriesState.value
@@ -175,12 +200,21 @@ class BrowserState(
 
     fun selectAllVideos() {
         val exts = videoExtensions()
-        addToSelection(rawEntries.value.filter { !it.isDir && PosixPath.extension(it.name) in exts && (showHidden || !isHidden(it.name)) })
+        addToSelection(
+            rawEntries.value.filter {
+                !it.isDir &&
+                    PosixPath.extension(it.name) in exts &&
+                    (showHidden || !isHidden(it.name))
+            },
+        )
     }
 
     fun clearSelection() = setSelection(emptySet())
 
-    /** How many of the files listed in the current folder are selected: all, some, or none (also when none are listed). */
+    /**
+     * How many of the files listed in the current folder are selected: all, some, or none (also
+     * when none are listed).
+     */
     fun listedSelection(): ToggleableState {
         val files = entriesState.value.filter { !it.isDir }
         val sel = selectedState.value
@@ -192,7 +226,10 @@ class BrowserState(
         }
     }
 
-    /** Deselects the listed files of the current folder when all of them are selected, otherwise selects them all. */
+    /**
+     * Deselects the listed files of the current folder when all of them are selected, otherwise
+     * selects them all.
+     */
     fun toggleAllListed() {
         val files = entriesState.value.filter { !it.isDir }
         if (listedSelection() == ToggleableState.On) {
@@ -206,8 +243,15 @@ class BrowserState(
         busyState.value = true
         try {
             val files = lister.listRecursive(dir, videoExtensions())
-            // Only segments below dir count, so recursing into a hidden dir the user opened still finds its files.
-            addToSelection(if (showHidden) files else files.filter { f -> PosixPath.relativize(dir, f.path).split('/').none(::isHidden) })
+            // Only segments below dir count, so recursing into a hidden dir the user opened still
+            // finds its files.
+            addToSelection(
+                if (showHidden) files
+                else
+                    files.filter { f ->
+                        PosixPath.relativize(dir, f.path).split('/').none(::isHidden)
+                    },
+            )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -217,7 +261,10 @@ class BrowserState(
         }
     }
 
-    /** [input] completed to a folder on [machine]; see [FolderCompleter.complete]. Follows [showHidden]. */
+    /**
+     * [input] completed to a folder on [machine]; see [FolderCompleter.complete]. Follows
+     * [showHidden].
+     */
     suspend fun completion(input: String): String? = completer.complete(input, showHidden)
 
     /** Entries of the selected files (sizes included), in selection order. */
@@ -236,15 +283,18 @@ class BrowserState(
         if (paths.isEmpty()) selectionRootState.value = null
     }
 
-    // Size results land from several threads; serialized so a list sorted with older sizes cannot overwrite a newer one.
+    // Size results land from several threads; serialized so a list sorted with older sizes cannot
+    // overwrite a newer one.
     @Synchronized
     private fun applyFilter() {
         val exts = videoExtensions()
         val showAll = showAllState.value
         val showHidden = showHiddenState.value
-        val visible = rawEntries.value.filter {
-            (showHidden || !isHidden(it.name)) && (showAll || it.isDir || PosixPath.extension(it.name) in exts)
-        }
+        val visible =
+            rawEntries.value.filter {
+                (showHidden || !isHidden(it.name)) &&
+                    (showAll || it.isDir || PosixPath.extension(it.name) in exts)
+            }
         val sort = sortState.value
         if (sort.key == SortKey.Size) computeSizes(visible.filter { it.isDir }.map { it.path })
         entriesState.value = visible.sortedWith(comparator(sort))
@@ -253,8 +303,13 @@ class BrowserState(
     private fun comparator(sort: Sort): Comparator<FileEntry> {
         val byName = compareBy<FileEntry>({ it.name.lowercase() }, { it.name })
         return when (sort.key) {
-            SortKey.Name -> compareBy<FileEntry> { !it.isDir }.then(if (sort.descending) byName.reversed() else byName)
-            SortKey.Modified -> compareBy<FileEntry> { it.mtimeMs }.let { if (sort.descending) it.reversed() else it }.then(byName)
+            SortKey.Name ->
+                compareBy<FileEntry> { !it.isDir }
+                    .then(if (sort.descending) byName.reversed() else byName)
+            SortKey.Modified ->
+                compareBy<FileEntry> { it.mtimeMs }
+                    .let { if (sort.descending) it.reversed() else it }
+                    .then(byName)
             SortKey.Size -> {
                 val sizes = dirSizesState.value
                 val size = { e: FileEntry -> if (e.isDir) sizes[e.path] else e.size }
@@ -269,20 +324,22 @@ class BrowserState(
     private fun computeSizes(dirs: List<String>) {
         val job = sizeJob
         for (d in dirs) {
-            // Claim first, then check the live map: a finished size is stored before its claim is released.
+            // Claim first, then check the live map: a finished size is stored before its claim is
+            // released.
             if (!sizing.add(d)) continue
             if (d in dirSizesState.value) {
                 sizing.remove(d)
                 continue
             }
             scope.launch(job) {
-                val size = try {
-                    sizePermits.withPermit { lister.dirSize(d) }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                }
+                val size =
+                    try {
+                        sizePermits.withPermit { lister.dirSize(d) }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
                 dirSizesState.update { it + (d to size) }
                 sizing.remove(d)
                 if (sortState.value.key == SortKey.Size) applyFilter()

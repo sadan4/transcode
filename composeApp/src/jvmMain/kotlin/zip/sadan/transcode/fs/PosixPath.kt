@@ -14,16 +14,21 @@ object PosixPath {
 
     fun join(a: String, b: String): String = if (a.endsWith("/")) a + b else "$a/$b"
 
-    /** [p] with a leading `~` or `~/` replaced by [home]; any other path (including `~user/...`) unchanged. */
-    fun expandHome(p: String, home: String): String = when {
-        p == "~" -> home
-        p.startsWith("~/") -> join(home, p.removePrefix("~/"))
-        else -> p
-    }
+    /**
+     * [p] with a leading `~` or `~/` replaced by [home]; any other path (including `~user/...`)
+     * unchanged.
+     */
+    fun expandHome(p: String, home: String): String =
+        when {
+            p == "~" -> home
+            p.startsWith("~/") -> join(home, p.removePrefix("~/"))
+            else -> p
+        }
 
     fun name(p: String): String = p.trimEnd('/').substringAfterLast('/')
 
-    fun relativize(root: String, p: String): String = p.removePrefix(if (root.endsWith("/")) root else "$root/")
+    fun relativize(root: String, p: String): String =
+        p.removePrefix(if (root.endsWith("/")) root else "$root/")
 
     /** Lowercase extension without the dot, or "" when the name has none. */
     fun extension(p: String): String {

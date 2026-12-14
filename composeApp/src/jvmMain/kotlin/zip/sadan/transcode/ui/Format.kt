@@ -23,6 +23,8 @@ fun formatDuration(sec: Double): String {
     return String.format(Locale.ROOT, "%d:%02d:%02d", total / 3600, total % 3600 / 60, total % 60)
 }
 
-private val mtimeFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
+private val mtimeFormat =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
 
-fun formatMtime(ms: Long): String = if (ms <= 0) "" else mtimeFormat.format(Instant.ofEpochMilli(ms))
+fun formatMtime(ms: Long): String =
+    if (ms <= 0) "" else mtimeFormat.format(Instant.ofEpochMilli(ms))

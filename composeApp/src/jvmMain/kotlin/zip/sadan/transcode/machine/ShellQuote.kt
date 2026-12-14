@@ -32,7 +32,11 @@ object ShellQuote {
                         require(i < line.length) { "unterminated quote" }
                         val d = line[i]
                         if (d == '"') break
-                        if (d == '\\' && i + 1 < line.length && (line[i + 1] == '"' || line[i + 1] == '\\')) {
+                        if (
+                            d == '\\' &&
+                                i + 1 < line.length &&
+                                (line[i + 1] == '"' || line[i + 1] == '\\')
+                        ) {
                             cur.append(line[i + 1])
                             i += 2
                         } else {

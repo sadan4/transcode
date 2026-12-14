@@ -3,7 +3,6 @@ package zip.sadan.transcode.ui
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,15 +10,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
@@ -39,20 +38,25 @@ import zip.sadan.transcode.Preset
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineStatus
 
-internal fun Machine.label() = when (this) {
-    Machine.Local -> "Local"
-    is Machine.Remote -> alias
-}
+internal fun Machine.label() =
+    when (this) {
+        Machine.Local -> "Local"
+        is Machine.Remote -> alias
+    }
 
 @Composable
 fun App(model: AppModel) {
     Surface(Modifier.fillMaxSize()) {
         val machines by model.machineService.machines.collectAsState()
         val statuses by model.machineService.status.collectAsState()
-        var selectedId by remember { mutableStateOf((model.settings.settings.value.startupMachine ?: Machine.Local).id) }
-        val selected = machines.firstOrNull { it.id == selectedId } ?: machines.firstOrNull() ?: return@Surface
+        var selectedId by remember {
+            mutableStateOf((model.settings.settings.value.startupMachine ?: Machine.Local).id)
+        }
+        val selected =
+            machines.firstOrNull { it.id == selectedId } ?: machines.firstOrNull() ?: return@Surface
 
-        fun needsConnect(m: Machine) = statuses[m.id].let { it == null || it is MachineStatus.Offline }
+        fun needsConnect(m: Machine) =
+            statuses[m.id].let { it == null || it is MachineStatus.Offline }
         LaunchedEffect(selected.id) {
             if (needsConnect(selected)) model.machineService.connect(selected)
         }
@@ -65,13 +69,14 @@ fun App(model: AppModel) {
             val root = state.selectionRoot.value
             val files = state.selectedEntries()
             if (root != null && files.isNotEmpty()) {
-                form = TranscodeForm(
-                    state.machine,
-                    files,
-                    model.settings.settings.value.presets.ifEmpty { listOf(Preset.DEFAULT) },
-                    preferredWorker = model.settings.settings.value.defaultWorker,
-                    preferAuto = model.settings.settings.value.defaultAuto,
-                )
+                form =
+                    TranscodeForm(
+                        state.machine,
+                        files,
+                        model.settings.settings.value.presets.ifEmpty { listOf(Preset.DEFAULT) },
+                        preferredWorker = model.settings.settings.value.defaultWorker,
+                        preferAuto = model.settings.settings.value.defaultAuto,
+                    )
             }
         }
 
@@ -84,20 +89,21 @@ fun App(model: AppModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PrimaryScrollableTabRow(
                     modifier = Modifier.weight(1f),
-                    selectedTabIndex = machines.indexOf(selected).coerceAtLeast(0)
+                    selectedTabIndex = machines.indexOf(selected).coerceAtLeast(0),
                 ) {
                     machines.forEach { m ->
                         Tab(
                             selected = m == selected,
                             onClick = {
                                 selectedId = m.id
-                                if (m != selected && needsConnect(m)) model.machineService.connect(m)
+                                if (m != selected && needsConnect(m))
+                                    model.machineService.connect(m)
                             },
                         ) {
                             Row(
                                 Modifier.padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 StatusDot(statuses[m.id])
                                 Text(m.label())
@@ -105,7 +111,10 @@ fun App(model: AppModel) {
                         }
                     }
                 }
-                Button(onClick = { showQueue = !showQueue }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                Button(
+                    onClick = { showQueue = !showQueue },
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                ) {
                     Text("Queue ($runningCount running)")
                 }
                 TextButton(onClick = { showSettings = true }) { Text("⚙") }
@@ -119,7 +128,7 @@ fun App(model: AppModel) {
                             model,
                             selected,
                             statuses[selected.id],
-                            openForm
+                            openForm,
                         )
                     }
                     if (showQueue) {
@@ -136,45 +145,59 @@ fun App(model: AppModel) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StatusDot(status: MachineStatus?) {
-    val color = when (status) {
-        null, MachineStatus.Unknown -> Color.Gray
-        MachineStatus.Connecting -> Color(0xFFFFB300)
-        is MachineStatus.Online -> Color(0xFF43A047)
-        is MachineStatus.Offline -> Color(0xFFE53935)
-    }
+    val color =
+        when (status) {
+            null,
+            MachineStatus.Unknown -> Color.Gray
+            MachineStatus.Connecting -> Color(0xFFFFB300)
+            is MachineStatus.Online -> Color(0xFF43A047)
+            is MachineStatus.Offline -> Color(0xFFE53935)
+        }
     val dot = @Composable { Box(Modifier.size(10.dp).background(color, CircleShape)) }
     if (status is MachineStatus.Offline) {
-        TooltipArea(tooltip = {
-            Surface(shape = MaterialTheme.shapes.small, tonalElevation = 4.dp) {
-                Text(
-                    status.error,
-                    Modifier.padding(8.dp)
-                )
-            }
-        }) { dot() }
+        TooltipArea(
+            tooltip = {
+                Surface(shape = MaterialTheme.shapes.small, tonalElevation = 4.dp) {
+                    Text(
+                        status.error,
+                        Modifier.padding(8.dp),
+                    )
+                }
+            },
+        ) {
+            dot()
+        }
     } else {
         dot()
     }
 }
 
 @Composable
-private fun MachineTab(model: AppModel, machine: Machine, status: MachineStatus?, onTranscode: (BrowserState) -> Unit) {
+private fun MachineTab(
+    model: AppModel,
+    machine: Machine,
+    status: MachineStatus?,
+    onTranscode: (BrowserState) -> Unit,
+) {
     when {
-        machine == Machine.Local -> BrowserScreen(model.browser(machine), model.ffprobe, onTranscode = onTranscode)
-        status is MachineStatus.Online -> BrowserScreen(
-            model.browser(machine),
-            model.ffprobe,
-            onTranscode = onTranscode
-        )
+        machine == Machine.Local ->
+            BrowserScreen(model.browser(machine), model.ffprobe, onTranscode = onTranscode)
+        status is MachineStatus.Online ->
+            BrowserScreen(
+                model.browser(machine),
+                model.ffprobe,
+                onTranscode = onTranscode,
+            )
 
-        status is MachineStatus.Offline -> Column(
-            Modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text("${machine.label()} is offline", style = MaterialTheme.typography.titleMedium)
-            Text(status.error, color = MaterialTheme.colorScheme.error)
-            Button(onClick = { model.machineService.connect(machine) }) { Text("Retry") }
-        }
+        status is MachineStatus.Offline ->
+            Column(
+                Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("${machine.label()} is offline", style = MaterialTheme.typography.titleMedium)
+                Text(status.error, color = MaterialTheme.colorScheme.error)
+                Button(onClick = { model.machineService.connect(machine) }) { Text("Retry") }
+            }
 
         else -> Text("Connecting to ${machine.label()}…", Modifier.padding(24.dp))
     }
