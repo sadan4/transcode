@@ -33,7 +33,7 @@ internal suspend fun runToCompletion(cmd: Cmd): CommandResult = coroutineScope {
         val stderr = err.await()
         CommandResult(process.onExit().await().exitValue(), stdout, stderr)
     } catch (e: CancellationException) {
-        process.destroyForcibly()
+        running.kill()
         throw e
     }
 }

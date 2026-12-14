@@ -133,6 +133,24 @@ class RunnerSpec :
             }
         }
 
+        // scp's ssh child inherits its stderr; killing only scp left the reader blocked forever.
+        test("cancelling await returns and kills a child that holds the pipes")
+            .config(timeout = 10.seconds) {
+                runBlocking {
+                    val p = LocalRunner().start(listOf("sh", "-c", "sleep 30 & wait"))
+                    delay(300)
+                    val children = p.process.descendants().toList()
+                    children.isEmpty() shouldBe false
+                    val job = launch(Dispatchers.Default) { p.await({}, {}) }
+                    delay(300)
+                    job.cancelAndJoin()
+                    val start = TimeSource.Monotonic.markNow()
+                    while (children.any { it.isAlive } && start.elapsedNow() < 2.seconds)
+                        delay(20)
+                    children.none { it.isAlive } shouldBe true
+                }
+            }
+
         test("unknown ssh host fails fast with stderr").config(timeout = 20.seconds) {
             val dir = Files.createTempDirectory("transcode-ctl")
             val r = SshRunner("transcode-no-such-host.invalid", dir).run(listOf("true"))
