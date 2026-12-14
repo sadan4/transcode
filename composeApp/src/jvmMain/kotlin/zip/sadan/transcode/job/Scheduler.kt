@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import zip.sadan.transcode.Preset
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
@@ -29,6 +30,10 @@ import kotlinx.coroutines.Job as Coroutine
  *
  * The executor persists its own state transitions; this class persists only queue-level ones (blocking, cancelling
  * a job that isn't executing, retry copies, reassign, remove).
+ *
+ * An Auto job ([Job.auto]) has no worker until it leaves the queue: each tick the [Balancer] plans every waiting Auto
+ * job over the online [pool] machines that can run its preset, and a job whose best machine can start it now is
+ * bound to that machine and started. Its next phases then stay on that machine.
  *
  * Exceptions from callbacks, the store and the executor are caught and logged to stderr so they never reach
  * [scope]; [scope] should still be a SupervisorJob scope.
@@ -50,6 +55,15 @@ class Scheduler(
     private val connect: (Machine) -> Unit = {},
     /** Why a machine that isn't online isn't, e.g. "offline" or "not connected"; shown in wait reasons. */
     private val notOnlineReason: (Machine) -> String = { "offline" },
+    /** Machines the Auto worker may use (enabled, in the pool); asked to connect while Auto jobs wait. */
+    private val pool: () -> List<Machine> = { emptyList() },
+    /** Whether an online machine has the encoders [Preset] needs. */
+    private val canRun: (Machine, Preset) -> Boolean = { _, _ -> true },
+    /** An Auto job's source work, from a probe; null when it can't be probed (estimates then go by bytes). Called
+     *  once per job while its source is online, outside the lock. */
+    private val workOf: suspend (Job) -> Work? = { null },
+    /** Speed estimates for the [Balancer], fresh each tick. */
+    private val estimator: () -> Estimator = { Estimator(PerfData()) },
 ) {
     /** An executing phase; [transfer] = it holds a transfer slot (else an encode slot, unless [phase] is a
      *  same-machine stage-out, which holds neither). */
@@ -84,6 +98,14 @@ class Scheduler(
     val runningCount: StateFlow<Int> = _runningCount
 
     private val _waitReasons = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** Probed work of waiting Auto jobs, by id. */
+    private val work = HashMap<String, Work>()
+
+    private val _autoPicks = MutableStateFlow<Map<String, AutoPick>>(emptyMap())
+
+    /** Job id -> the machine a waiting Auto job would run on now, and its estimated finish (seconds from the tick). */
+    val autoPicks: StateFlow<Map<String, AutoPick>> = _autoPicks
 
     /** Job id -> why that waiting job is not starting (worker or source not online, disk check failed). */
     val waitReasons: StateFlow<Map<String, String>> = _waitReasons
@@ -139,25 +161,43 @@ class Scheduler(
             if (job.state !in RETRYABLE || job.cleanupPending || id in running || id in cleanups || id in removing) return
             store.upsert(
                 Job(
-                    id = UUID.randomUUID().toString(), source = job.source, worker = job.worker, preset = job.preset,
-                    output = job.output, inputSize = job.inputSize, createdAt = System.currentTimeMillis(),
+                    id = UUID.randomUUID().toString(), source = job.source,
+                    worker = if (job.auto) job.source.machine else job.worker, preset = job.preset,
+                    output = job.output, inputSize = job.inputSize, createdAt = System.currentTimeMillis(), auto = job.auto,
                 ),
             )
         }
         signal()
     }
 
-    /** Queued/BlockedLowDisk/Interrupted/Failed only, and not while its cleanup is pending or running (the cleanup
-     *  targets the old worker). Its old worker paths were cleaned up already and are dropped. */
-    fun reassign(id: String, worker: Machine) {
+    /**
+     * Moves a job to [worker], or to Auto when null. Queued/BlockedLowDisk/Interrupted/Failed move at once (their old
+     * worker paths were cleaned up already and are dropped). A Staged job becomes Queued with its old worker's job dir
+     * cleaned up first ([Job.pendingWorker] until then; a cleanup that can't finish now is retried like any other).
+     * Not while the job runs or its cleanup is pending or running (the cleanup targets the old worker).
+     */
+    fun reassign(id: String, worker: Machine?) {
         synchronized(lock) {
             val job = store.get(id) ?: return
-            if (job.state !in REASSIGNABLE || job.worker == worker || job.cleanupPending) return
-            if (id in running || id in cleanups || id in removing) return
-            val state = if (job.state == JobState.BlockedLowDisk) JobState.Queued else job.state
-            store.upsert(job.copy(worker = worker, state = state, workerJobDir = null, hopDir = null))
+            if (job.cleanupPending || id in running || id in cleanups || id in removing) return
+            val auto = worker == null
+            val target = worker ?: job.source.machine
+            when (job.state) {
+                in REASSIGNABLE -> {
+                    if (job.worker == target && job.auto == auto) return
+                    val state = if (job.state == JobState.BlockedLowDisk) JobState.Queued else job.state
+                    store.upsert(job.copy(worker = target, auto = auto, state = state, workerJobDir = null, hopDir = null))
+                }
+                JobState.Staged -> {
+                    if (!auto && job.worker == target) return
+                    val moving = job.copy(state = JobState.Queued, cleanupPending = true, pendingWorker = target, auto = auto, error = null)
+                    store.upsert(moving)
+                    launchCleanup(moving) { signal() }
+                }
+                else -> return
+            }
         }
-        store.get(id)?.takeIf { it.worker == worker }?.let { requestConnections(listOf(it)) }
+        store.get(id)?.let { requestConnections(listOf(it)) }
         signal()
     }
 
@@ -250,7 +290,9 @@ class Scheduler(
     }
 
     private fun requestConnections(jobs: List<Job>) {
-        jobs.flatMap { listOf(it.worker, it.source.machine) }.distinct().forEach { m -> guard("connect $m") { connect(m) } }
+        val auto = if (jobs.any { it.awaitsBinding() }) guarded("pool") { pool() }.orEmpty() else emptyList()
+        (jobs.flatMap { listOfNotNull(it.worker, it.source.machine, it.pendingWorker) } + auto)
+            .distinct().forEach { m -> guard("connect $m") { connect(m) } }
     }
 
     private fun signal() {
@@ -272,13 +314,29 @@ class Scheduler(
                 if (job.isReattach() && job.id !in running) launchExecute(job)
             }
             retryCleanups(jobs, monotonicMs())
-            jobs
+            rebindMoved(jobs)
+            store.jobs.value
         }
         val reasons = HashMap<String, String>()
+        val picks = HashMap<String, AutoPick>()
         try {
-            startQueued(jobs, reasons)
+            startQueued(jobs, reasons, picks)
         } finally {
             _waitReasons.value = reasons
+            _autoPicks.value = picks
+        }
+    }
+
+    /** Holding [lock]. A moved Staged job whose old worker is cleaned up goes to its new worker. */
+    private fun rebindMoved(jobs: List<Job>) {
+        for (job in jobs) {
+            val target = job.pendingWorker ?: continue
+            if (job.cleanupPending || busy(job.id)) continue
+            if (job.state != JobState.Queued) {
+                store.upsert(job.copy(pendingWorker = null))
+                continue
+            }
+            store.upsert(job.copy(worker = target, pendingWorker = null, workerJobDir = null, hopDir = null))
         }
     }
 
@@ -305,11 +363,16 @@ class Scheduler(
     }
 
     /** Starts the next phase of every waiting job (Queued, BlockedLowDisk, Staged, Encoded) whose slot is free. */
-    private suspend fun startQueued(jobs: List<Job>, reasons: MutableMap<String, String>) {
+    private suspend fun startQueued(jobs: List<Job>, reasons: MutableMap<String, String>, picks: MutableMap<String, AutoPick>) {
         val free = HashMap<Machine, Result<Long?>>()
         val now = monotonicMs()
+        val decisions = planAuto(jobs, free, reasons)
         for (job in jobs) {
             if (job.isReattach() || job.cleanupPending) continue
+            if (job.awaitsBinding()) {
+                if (job.pendingWorker == null) startAuto(job, decisions[job.id], free, reasons, picks, now)
+                continue
+            }
             val phase = job.nextPhase() ?: continue
             val worker = job.worker
             if (!synchronized(lock) { !busy(job.id) && canStart(job, phase, now) }) continue
@@ -347,6 +410,113 @@ class Scheduler(
             }
         }
     }
+
+    /**
+     * Plans the waiting Auto jobs (up to a lookahead) over the online pool machines; jobs whose source is offline
+     * get a wait reason instead. Every executing encode and waiting pinned job on a pool machine counts toward its
+     * backlog. Fills [free] for every pool machine when an Auto job waits.
+     */
+    private suspend fun planAuto(
+        jobs: List<Job>, free: MutableMap<Machine, Result<Long?>>, reasons: MutableMap<String, String>,
+    ): Map<String, Balancer.Decision> {
+        val waiting = synchronized(lock) {
+            jobs.filter { it.awaitsBinding() && !it.cleanupPending && it.pendingWorker == null && !busy(it.id) }
+                .also { w -> work.keys.retainAll(w.map { it.id }.toSet()) }
+        }
+        if (waiting.isEmpty()) return emptyMap()
+        val s = settings.settings.value
+        val nodes = guarded("pool") { pool() }.orEmpty().distinct().filter { online(it) }.map { m ->
+            val bytes = free.getOrPut(m) { freeBytesResult(m) }.getOrNull()
+            Balancer.Node(m, s.machineSettings(m).maxConcurrent, bytes)
+        }
+        val lookahead = maxOf(MIN_LOOKAHEAD, 2 * nodes.sumOf { it.slots })
+        val considered = waiting.take(lookahead)
+        val auto = ArrayList<Balancer.Item>()
+        for (job in considered) {
+            val src = job.source.machine
+            if (!online(src)) {
+                reasons[job.id] = "auto: waiting: ${label(src)} ${notOnlineReason(src)}"
+                continue
+            }
+            val w = synchronized(lock) { work[job.id] } ?: run {
+                val probed = try {
+                    workOf(job)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                (probed ?: Work(null, job.inputSize)).also { synchronized(lock) { work[job.id] = it } }
+            }
+            val candidates = nodes.map { it.machine }.filter { m -> guarded("canRun $m") { canRun(m, job.preset) } == true }.toSet()
+            auto += Balancer.Item.Auto(job, w, candidates)
+        }
+        val progress = _progress.value
+        val pinned = synchronized(lock) {
+            val onNodes = nodes.map { it.machine }.toSet()
+            val runningEncodes = jobs.filter { it.worker in onNodes && it.state == JobState.Encoding }
+                .map { Balancer.Item.Pinned(it, it.knownWork(), progress[it.id]?.etaSeconds?.toDouble(), running = true) }
+            val waitingPinned = jobs.filter {
+                it.worker in onNodes && !it.awaitsBinding() &&
+                    it.state in setOf(JobState.Queued, JobState.BlockedLowDisk, JobState.StagingIn, JobState.Staged)
+            }.map { Balancer.Item.Pinned(it, it.knownWork()) }
+            runningEncodes + waitingPinned
+        }
+        // Queue order between pinned and Auto jobs: running encodes first, then everything waiting as queued.
+        val order = jobs.withIndex().associate { (i, j) -> j.id to i }
+        val items = pinned.filter { (it as Balancer.Item.Pinned).running } +
+            (pinned.filter { !(it as Balancer.Item.Pinned).running } + auto).sortedBy { order[it.job.id] ?: Int.MAX_VALUE }
+        return Balancer.plan(nodes, items, guarded("estimator") { estimator() } ?: Estimator(PerfData()))
+    }
+
+    /** Binds an Auto job to its picked machine and starts it there, if that machine can start it now. */
+    private fun startAuto(
+        job: Job, decision: Balancer.Decision?, free: MutableMap<Machine, Result<Long?>>,
+        reasons: MutableMap<String, String>, picks: MutableMap<String, AutoPick>, now: Long,
+    ) {
+        when (decision) {
+            null -> reasons.putIfAbsent(job.id, "auto: waiting for earlier Auto jobs to be placed")
+            is Balancer.Decision.None -> reasons[job.id] = "auto: ${decision.reason}"
+            Balancer.Decision.LowDisk -> {
+                reasons[job.id] = "auto: no machine has twice the source size free"
+                synchronized(lock) {
+                    if (stopped) return
+                    val current = store.get(job.id) ?: return
+                    if (current.awaitsBinding() && current.state == JobState.Queued && !current.cleanupPending && !busy(current.id)) {
+                        store.upsert(current.copy(state = JobState.BlockedLowDisk))
+                    }
+                }
+            }
+            is Balancer.Decision.Pick -> {
+                val m = decision.machine
+                val others = decision.runnerUp?.let { "; ${label(it)} ~${duration(decision.runnerUpSec!!)}" } ?: ""
+                val estimate = "done in ~${duration(decision.finishSec)}$others"
+                synchronized(lock) {
+                    if (stopped) return
+                    val current = store.get(job.id) ?: return
+                    if (!current.awaitsBinding() || current.cleanupPending || current.pendingWorker != null || busy(current.id)) return
+                    val bound = current.copy(worker = m, state = JobState.Queued)
+                    val phase = bound.nextPhase() ?: return
+                    val bytes = free[m]?.getOrNull()
+                    when {
+                        !canStart(bound, phase, now) -> reasons[job.id] = "auto: waiting for ${label(m)} ($estimate)"
+                        bytes == null || bytes < bound.inputSize * 2 -> reasons[job.id] = "auto: waiting for disk space on ${label(m)}"
+                        else -> {
+                            store.upsert(bound)
+                            launchExecute(bound)
+                            free[m] = Result.success(bytes - bound.inputSize * 2)
+                            return
+                        }
+                    }
+                    // Room exists somewhere now: no longer blocked, just waiting.
+                    if (current.state == JobState.BlockedLowDisk) store.upsert(current.copy(state = JobState.Queued))
+                    picks[job.id] = AutoPick(m, decision.finishSec)
+                }
+            }
+        }
+    }
+
+    private fun online(m: Machine): Boolean = guarded("isOnline $m") { isOnline(m) } == true
 
     /** Holding [lock]. A job that is executing, being removed, or being cleaned up starts nothing. */
     private fun busy(id: String) = id in running || id in removing || id in cleanups
@@ -459,6 +629,16 @@ class Scheduler(
         }
     }
 
+    /** Runs [block]; any exception but cancellation is logged and swallowed (null). */
+    private inline fun <T> guarded(what: String, block: () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        report(what, e)
+        null
+    }
+
     /** Runs [block]; any exception but cancellation is logged and swallowed. */
     private inline fun guard(what: String, block: () -> Unit) {
         try {
@@ -491,20 +671,43 @@ class Scheduler(
     /** Resting between phases, with files on the worker. */
     private fun Job.isResting() = state == JobState.Staged || state == JobState.Encoded
 
+    /** An Auto job not yet bound to a worker. */
+    private fun Job.awaitsBinding() = auto && (state == JobState.Queued || state == JobState.BlockedLowDisk)
+
+    /** Work from what stage-in recorded, else by size. */
+    private fun Job.knownWork(): Work {
+        val w = inputWidth
+        val h = inputHeight
+        val d = inputDurationSec
+        return Work(if (w != null && h != null && d != null) w.toDouble() * h * d else null, inputSize)
+    }
+
     /** An encode that runs detached on the worker with nothing polling it (restored, or left by a shutdown). */
     private fun Job.isReattach() = state == JobState.Encoding && encodePid != null
 
     private companion object {
         const val MAX_RETRY_BACKOFF_MS = 10 * 60 * 1000L
         const val NOT_REMOVED = "not removed until cleanup succeeds"
+        /** Fewest waiting Auto jobs planned per tick (else twice the pool's encode slots). */
+        const val MIN_LOOKAHEAD = 4
         val RETRYABLE = setOf(JobState.Failed, JobState.Cancelled, JobState.Interrupted, JobState.Rejected)
         val REASSIGNABLE = setOf(JobState.Queued, JobState.BlockedLowDisk, JobState.Interrupted, JobState.Failed)
 
         fun monotonicMs() = System.nanoTime() / 1_000_000
 
-        fun label(m: Machine): String = when (m) {
-            Machine.Local -> "local"
-            is Machine.Remote -> m.alias
+        fun label(m: Machine): String = Balancer.label(m)
+
+        /** "45s", "12m", "1h05m". */
+        fun duration(sec: Double): String {
+            val s = sec.coerceAtLeast(0.0).toLong()
+            return when {
+                s < 60 -> "${s}s"
+                s < 3600 -> "${(s + 30) / 60}m"
+                else -> "%dh%02dm".format(s / 3600, (s % 3600) / 60)
+            }
         }
     }
 }
+
+/** Where a waiting Auto job would run now; [finishSec] = estimated seconds until its output is back. */
+data class AutoPick(val machine: Machine, val finishSec: Double)

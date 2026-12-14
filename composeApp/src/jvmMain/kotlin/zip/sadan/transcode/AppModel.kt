@@ -7,7 +7,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import zip.sadan.transcode.fs.FileLister
+import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobRunner
+import zip.sadan.transcode.job.PerfStats
+import zip.sadan.transcode.job.Work
 import zip.sadan.transcode.job.Scheduler
 import zip.sadan.transcode.job.Transfer
 import zip.sadan.transcode.review.Player
@@ -39,7 +42,8 @@ class AppModel(
     val ffprobe = Ffprobe(registry, settings)
 
     val jobStore = JobStore(configDir.resolve("jobs.json"))
-    val jobRunner = JobRunner(registry, settings, jobStore, machineService::capabilities)
+    val perfStats = PerfStats(configDir.resolve("stats.json"))
+    val jobRunner = JobRunner(registry, settings, jobStore, machineService::capabilities, perf = perfStats)
     val transfer = Transfer(
         registry,
         { Capabilities.rsyncUsable(machineService.capabilities(Machine.Local), machineService.capabilities(it)) },
@@ -68,6 +72,10 @@ class AppModel(
                 else -> "not connected"
             }
         },
+        pool = { autoPool() },
+        canRun = { m, preset -> machineService.capabilities(m)?.let { caps -> preset.requiredEncoders().all { it in caps.encoders } } == true },
+        workOf = { job -> work(job) },
+        estimator = perfStats::estimator,
     )
 
     init {
@@ -82,6 +90,21 @@ class AppModel(
 
     /** For work that must outlive the composition that started it, such as accept/reject. */
     fun launch(block: suspend () -> Unit) = scope.launch { block() }
+
+    /** Machines the Auto worker may use: enabled, with "Use for Auto" on. */
+    fun autoPool(): List<Machine> {
+        val s = settings.settings.value
+        return machineService.allMachines.value.filter { s.machineSettings(it).let { ms -> ms.enabled && ms.autoPool } }
+    }
+
+    /** Pixel-seconds of the source's first video stream (cover art aside); null when it can't be probed. */
+    private suspend fun work(job: Job): Work? {
+        val probe = ffprobe.probe(job.source).getOrNull() ?: return null
+        val video = probe.mainVideo
+        val duration = probe.format.durationSec
+        val pixels = if (video != null && duration != null) video.width!!.toDouble() * video.height!! * duration else null
+        return Work(pixels, job.inputSize)
+    }
 
     /** Null when the machine's capabilities are unknown; throws when the check fails (the scheduler reports it). */
     private suspend fun freeBytes(m: Machine): Long? {

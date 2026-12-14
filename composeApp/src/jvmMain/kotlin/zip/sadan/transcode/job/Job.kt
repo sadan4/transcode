@@ -33,6 +33,8 @@ enum class JobState {
 data class Job(
     val id: String,
     val source: Location,
+    /** For an [auto] job still waiting to leave the queue, a placeholder (the source machine) until the scheduler binds
+     *  it to the machine the [Balancer] picks. */
     val worker: Machine,
     val preset: Preset,
     /** On the source machine: in an [OutputPlanner.TEMP_DIR] next to the original until review replaces it. */
@@ -48,6 +50,9 @@ data class Job(
     /** stderr tail, max [MAX_LOG_LINES]. */
     val log: List<String> = emptyList(),
     val inputDurationSec: Double? = null,
+    /** Of the source's first video stream, probed at stage-in. */
+    val inputWidth: Int? = null,
+    val inputHeight: Int? = null,
     /** ffmpeg args for this input, resolved from [preset] at stage-in (see [Preset.argsFor]). */
     val encodeArgs: List<String>? = null,
     /** Source file size in bytes; the worker needs twice this free to start. */
@@ -66,6 +71,11 @@ data class Job(
     val reviewInput: String? = null,
     val createdAt: Long,
     val finishedAt: Long? = null,
+    /** The scheduler picks the worker when the job leaves the queue (see [Balancer]); it keeps that worker after. */
+    val auto: Boolean = false,
+    /** Set while a Staged job is moved: it is Queued + cleanupPending on its old worker, and once that cleanup is done
+     *  the scheduler rebinds it to this worker. */
+    val pendingWorker: Machine? = null,
 ) {
     fun withLog(lines: List<String>): Job = copy(log = lines.takeLast(MAX_LOG_LINES))
 

@@ -24,6 +24,8 @@ data class MachineSettings(
     val tempDir: String = ".cache/transcode",
     val ffmpeg: String = "ffmpeg",
     val ffprobe: String = "ffprobe",
+    /** May the Auto worker use this machine. */
+    val autoPool: Boolean = true,
 )
 
 @Serializable
@@ -32,6 +34,8 @@ data class Settings(
     val manualHosts: List<String> = emptyList(),
     /** Worker the transcode dialog preselects; null preselects the source machine. */
     val defaultWorker: Machine? = null,
+    /** The transcode dialog preselects Auto (overrides [defaultWorker]). */
+    val defaultAuto: Boolean = false,
     /** Machine whose tab is selected at startup; null selects Local. */
     val startupMachine: Machine? = null,
     val presets: List<Preset> = listOf(Preset.DEFAULT),

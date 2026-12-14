@@ -70,6 +70,7 @@ fun App(model: AppModel) {
                     files,
                     model.settings.settings.value.presets.ifEmpty { listOf(Preset.DEFAULT) },
                     preferredWorker = model.settings.settings.value.defaultWorker,
+                    preferAuto = model.settings.settings.value.defaultAuto,
                 )
             }
         }

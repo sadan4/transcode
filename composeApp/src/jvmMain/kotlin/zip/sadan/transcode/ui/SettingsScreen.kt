@@ -46,6 +46,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import zip.sadan.transcode.AppModel
 import zip.sadan.transcode.Preset
+import zip.sadan.transcode.job.Estimator
+import zip.sadan.transcode.job.PerfData
 import zip.sadan.transcode.job.QueueGroup
 import zip.sadan.transcode.machine.Capabilities
 import zip.sadan.transcode.machine.Machine
@@ -123,6 +125,7 @@ private fun MachinesSection(model: AppModel) {
     val machines by model.machineService.allMachines.collectAsState()
     val settings by model.settings.settings.collectAsState()
     val statuses by model.machineService.status.collectAsState()
+    val perf by model.perfStats.data.collectAsState()
     var newHost by remember { mutableStateOf("") }
 
     SectionTitle("Machines")
@@ -173,6 +176,20 @@ private fun MachinesSection(model: AppModel) {
                         OutlinedButton(onClick = { focus.clearFocus(); edit { it.copy(maxTransfers = (it.maxTransfers + 1).coerceIn(1, 16)) } }, enabled = ms.maxTransfers < 16) { Text("+") }
                         Text("copies to or from this machine at once", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Spacer(Modifier.width(160.dp))
+                        Switch(checked = ms.autoPool, onCheckedChange = { c -> edit { it.copy(autoPool = c) } })
+                        Text("Use for Auto")
+                        Text(
+                            learnedText(m, perf),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (perf.encode.any { it.machine == m.id } || perf.links.any { it.from == m.id || it.to == m.id }) {
+                            TextButton(onClick = { model.perfStats.reset(m) }) { Text("Forget speeds") }
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CommitField(ms.tempDir, "Temp dir", Modifier.weight(1f), error = { if (it.isBlank()) "required" else null }) { v -> edit { it.copy(tempDir = v) } }
                         CommitField(ms.ffmpeg, "ffmpeg", Modifier.weight(1f), error = { if (it.isBlank()) "required" else null }) { v -> edit(recheck = true) { it.copy(ffmpeg = v) } }
@@ -196,13 +213,15 @@ private fun MachinesSection(model: AppModel) {
     }
     val disabled = { m: Machine -> if (settings.machineSettings(m).enabled) null else "disabled" }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // (auto, machine): (true, null) = Auto, (false, null) = the source machine.
+        val workerText = { c: Pair<Boolean, Machine?> -> if (c.first) "Auto" else c.second?.label() ?: "Source machine" }
         Picker(
             "Default worker",
-            settings.defaultWorker?.label() ?: "Source machine",
-            listOf<Machine?>(null) + machines,
-            { it?.label() ?: "Source machine" },
-            { it?.let(disabled) },
-        ) { m -> model.settings.update { it.copy(defaultWorker = m) } }
+            workerText(settings.defaultAuto to settings.defaultWorker),
+            listOf<Pair<Boolean, Machine?>>(true to null, false to null) + machines.map { false to it },
+            workerText,
+            { it.second?.let(disabled) },
+        ) { (auto, m) -> model.settings.update { it.copy(defaultAuto = auto, defaultWorker = m) } }
         Picker(
             "Startup tab",
             (settings.startupMachine ?: Machine.Local).label(),
@@ -216,6 +235,19 @@ private fun MachinesSection(model: AppModel) {
 /** Chips wrap onto more lines rather than pushing Re-check off the card. Tools with a fallback show as
  *  optional; the plain shell tools collapse into one chip while all are present. */
 @OptIn(ExperimentalLayoutApi::class)
+/** What Auto has measured for [m]: encode speed per preset as realtime at 1080p, and copy rates to and from it. */
+private fun learnedText(m: Machine, perf: PerfData): String {
+    val encodes = perf.encode.filter { it.machine == m.id }.mapNotNull { e ->
+        e.pixelRate?.let { "${e.preset} %.1f× at 1080p".format(it / Estimator.DEFAULT_PIXEL_RATE) }
+    }
+    fun mbps(b: Double) = "%.0f MB/s".format(b / 1_000_000)
+    fun name(id: String) = if (id == Machine.Local.id) "local" else id.removePrefix("ssh:")
+    val links = perf.links.filter { it.from == m.id }.map { "→ ${name(it.to)} ${mbps(it.bytesPerSec)}" } +
+        perf.links.filter { it.to == m.id }.map { "← ${name(it.from)} ${mbps(it.bytesPerSec)}" }
+    val all = encodes + links
+    return if (all.isEmpty()) "no speeds measured yet" else all.joinToString(" · ")
+}
+
 @Composable
 private fun CapabilityRow(machine: Machine, status: MachineStatus?, onRecheck: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

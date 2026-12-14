@@ -26,8 +26,12 @@ class TranscodeForm(
     val presets: List<Preset>,
     /** Worker to use whenever it can run the preset, unless the user picked another; null means [source]. */
     val preferredWorker: Machine? = null,
+    /** Preselect Auto whenever it is usable, unless the user picked a worker (overrides [preferredWorker]). */
+    val preferAuto: Boolean = false,
 ) {
     var worker: Machine by mutableStateOf(preferredWorker ?: source)
+    /** The scheduler picks each job's worker ([worker] is then ignored). */
+    var auto: Boolean by mutableStateOf(false)
     /** Set once the user picks a worker; [preferredWorker] then stops overriding the choice. */
     private var workerPicked = false
     var preset: Preset by mutableStateOf(presets.first())
@@ -52,14 +56,37 @@ class TranscodeForm(
 
     fun pickWorker(m: Machine) {
         worker = m
+        auto = false
         workerPicked = true
     }
 
+    fun pickAuto() {
+        auto = true
+        workerPicked = true
+    }
+
+    /** Null when Auto can run the selected preset: some machine of [pool] can. */
+    fun autoEligibility(pool: List<Machine>, eligibility: (Machine) -> String?): String? {
+        if (pool.isEmpty()) return "no machine has Use for Auto on"
+        val reasons = pool.map(eligibility)
+        return when {
+            reasons.any { it == null } -> null
+            reasons.any { it == "connecting" } -> "connecting"
+            else -> "no Auto machine online can run this preset"
+        }
+    }
+
     /**
-     * Switches to [preferredWorker] once it is eligible, unless the user picked a worker. Otherwise, if the current
+     * Auto: selected while [autoReason] is null if [preferAuto] (until the user picks), and dropped when it becomes
+     * ineligible. Otherwise switches to [preferredWorker] once it is eligible, unless the user picked a worker. Otherwise, if the current
      * worker is ineligible, switches to the first eligible one: preferred, source, Local, then the rest.
      */
-    fun ensureEligibleWorker(machines: List<Machine>, eligibility: (Machine) -> String?) {
+    fun ensureEligibleWorker(machines: List<Machine>, autoReason: String? = "unavailable", eligibility: (Machine) -> String?) {
+        if (!workerPicked && preferAuto) auto = autoReason == null
+        if (auto) {
+            if (autoReason == null) return
+            auto = false
+        }
         val preferred = preferredWorker?.takeIf { it in machines }
         if (!workerPicked && preferred != null && eligibility(preferred) == null) {
             worker = preferred
@@ -101,11 +128,12 @@ class TranscodeForm(
             Job(
                 id = UUID.randomUUID().toString(),
                 source = Location(source, p.input),
-                worker = worker,
+                worker = if (auto) source else worker,
                 preset = preset,
                 output = Location(source, p.output),
                 inputSize = byPath.getValue(p.input).size,
                 createdAt = now,
+                auto = auto,
             )
         }
     }

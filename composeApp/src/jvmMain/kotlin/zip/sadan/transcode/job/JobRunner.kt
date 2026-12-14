@@ -57,7 +57,12 @@ class JobRunner(
     /** First wait between stage-out attempts; doubles, capped at [maxBackoffMs]. */
     private val stageOutRetryMs: Long = 2_000,
     private val now: () -> Long = System::currentTimeMillis,
+    /** Gets encode speeds, copy rates and output/input size ratios, for the Auto worker's estimates. */
+    private val perf: PerfRecorder = PerfRecorder.None,
 ) : JobExecutor {
+
+    /** Monotonic clock for copy rates; replaceable in tests. */
+    internal var monoMs: () -> Long = { System.nanoTime() / 1_000_000 }
 
     /** Every file copy goes through here; replaceable so tests can make transfers fail or hang. */
     internal var copy: suspend (jobId: String, from: Location, to: Location, move: Boolean, onProgress: (Double?) -> Unit) -> Unit =
@@ -160,14 +165,62 @@ class JobRunner(
         if (!mkdir.ok) throw Failure("cannot create $jobDir: ${mkdir.stderr.trim()}")
 
         val probe = ffprobe.probe(job.source).getOrElse { throw Failure("probe failed: ${it.message}") }
-        t.save(t.job.copy(inputDurationSec = probe.format.durationSec, encodeArgs = job.preset.argsFor(probe)))
+        val video = probe.mainVideo
+        t.save(
+            t.job.copy(
+                inputDurationSec = probe.format.durationSec, encodeArgs = job.preset.argsFor(probe),
+                inputWidth = video?.width, inputHeight = video?.height,
+            ),
+        )
 
         val staged = stagedInput(jobDir, job) ?: return
         try {
-            copy(job.id, job.source, Location(worker, staged), false) { onProgress(phase(JobState.StagingIn, it)) }
+            measuredCopy(job.id, job.source, Location(worker, staged), job.inputSize) { onProgress(phase(JobState.StagingIn, it)) }
         } catch (e: TransferException) {
             throw Failure("stage in failed: ${e.message}")
         }
+    }
+
+    /**
+     * [copy] across machines, reporting its rate to [perf]: while it runs (from [LIVE_AFTER_MS] on) and when done (if
+     * it took at least [SAMPLE_MIN_MS]; a quicker one is mostly connection setup). [bytes] <= 0 = size unknown.
+     */
+    private suspend fun measuredCopy(jobId: String, from: Location, to: Location, bytes: Long, onProgress: (Double?) -> Unit) {
+        val start = monoMs()
+        val key = "$jobId:${from.machine.id}>${to.machine.id}"
+        try {
+            copy(jobId, from, to, false) { f ->
+                onProgress(f)
+                val elapsed = monoMs() - start
+                if (f != null && f > 0 && bytes > 0 && elapsed >= LIVE_AFTER_MS) {
+                    perf.live(key, from.machine, to.machine, f * bytes * 1000.0 / elapsed)
+                }
+            }
+            val elapsed = monoMs() - start
+            if (bytes > 0 && elapsed >= SAMPLE_MIN_MS) perf.transfer(from.machine, to.machine, bytes * 1000.0 / elapsed)
+        } finally {
+            perf.live(key, from.machine, to.machine, null)
+        }
+    }
+
+    /** ffmpeg's final speed is encoded time / wall time since it started, so it holds across re-attaches too. */
+    private fun recordEncode(job: Job, speed: Double?) {
+        if (speed == null || !(speed > 0.0)) return
+        val w = job.inputWidth
+        val h = job.inputHeight
+        val pixelRate = if (w != null && h != null) w.toDouble() * h * speed else null
+        val byteRate = job.inputDurationSec?.takeIf { it > 0 && job.inputSize > 0 }?.let { job.inputSize * speed / it }
+        perf.encode(job.worker, job.preset.name, pixelRate, byteRate)
+    }
+
+    /** Size of [path] on [machine]; null when it can't be read. */
+    private suspend fun sizeOf(machine: Machine, path: String): Long? = try {
+        val r = runOn(machine, listOf("sh", "-c", "stat -c %s -- \"\$1\" 2>/dev/null || stat -f %z -- \"\$1\"", "sh", path))
+        if (r.ok) r.stdout.trim().toLongOrNull() else null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     /** Starts ffmpeg on [input]: leaves the job in Encoding with its pid persisted. */
@@ -252,7 +305,7 @@ class JobRunner(
             when (status) {
                 is EncodeStatus.Running -> delay(pollIntervalMs)
                 is EncodeStatus.Exited ->
-                    if (status.code == 0) return else throw Failure("ffmpeg exited ${status.code}", stderrTail(job.worker, jobDir))
+                    if (status.code == 0) return recordEncode(t.job, last.speed) else throw Failure("ffmpeg exited ${status.code}", stderrTail(job.worker, jobDir))
                 is EncodeStatus.Gone -> throw Failure("encode process disappeared (worker rebooted?)")
             }
         }
@@ -301,8 +354,13 @@ class JobRunner(
         }
         if (exists(source, final)) throw Blocked(outputExists(final))
         removePartial(source, partial)
-        copy(job.id, Location(job.worker, workerOutput(job.workerJobDir!!, job)), Location(source, partial), false) {
-            onProgress(phase(JobState.StagingOut, it))
+        val out = Location(job.worker, workerOutput(job.workerJobDir!!, job))
+        val outSize = sizeOf(job.worker, out.path)
+        if (outSize != null && job.inputSize > 0) perf.outRatio(job.preset.name, outSize.toDouble() / job.inputSize)
+        if (job.needsCopy) {
+            measuredCopy(job.id, out, Location(source, partial), outSize ?: 0) { onProgress(phase(JobState.StagingOut, it)) }
+        } else {
+            copy(job.id, out, Location(source, partial), false) { onProgress(phase(JobState.StagingOut, it)) }
         }
         // Not cancellable: from the mv on, the job must end AwaitingReview (or kept for a skipped move).
         return withContext(NonCancellable) {
@@ -543,6 +601,8 @@ class JobRunner(
 
     companion object {
         private const val SSH_FAILURE = 255
+        private const val LIVE_AFTER_MS = 10_000L
+        private const val SAMPLE_MIN_MS = 5_000L
         private const val STAGE_OUT_ATTEMPTS = 5
         private const val KILL_POLL_MS = 200L
         private const val CLEANUP_PENDING = "cleanup pending:"

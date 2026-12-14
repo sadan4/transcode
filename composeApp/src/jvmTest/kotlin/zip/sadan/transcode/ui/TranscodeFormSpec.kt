@@ -94,6 +94,42 @@ class TranscodeFormSpec : FunSpec({
         jobs.map { it.inputSize } shouldBe listOf(100L, 200L)
         jobs.all { it.worker == worker && it.createdAt == 42L && it.state == JobState.Queued } shouldBe true
     }
+    test("Auto is eligible when some pool machine is; else says why") {
+        val f = form()
+        f.autoEligibility(emptyList()) { null } shouldBe "no machine has Use for Auto on"
+        f.autoEligibility(listOf(source, worker)) { if (it == worker) null else "offline" } shouldBe null
+        f.autoEligibility(listOf(source, worker)) { if (it == worker) "connecting" else "offline" } shouldBe "connecting"
+        f.autoEligibility(listOf(source, worker)) { "missing encoder: x" } shouldBe "no Auto machine online can run this preset"
+    }
+
+    test("preferAuto selects Auto once usable, falls back meanwhile, and yields to a picked worker") {
+        val f = TranscodeForm(source, listOf(entry("a.mkv", 100)), listOf(Preset.DEFAULT), preferAuto = true)
+        val all = listOf(Machine.Local, source, worker)
+        f.ensureEligibleWorker(all, autoReason = "connecting") { null }
+        f.auto shouldBe false
+        f.ensureEligibleWorker(all, autoReason = null) { null }
+        f.auto shouldBe true
+        f.pickWorker(worker)
+        f.ensureEligibleWorker(all, autoReason = null) { null }
+        f.auto shouldBe false
+        f.worker shouldBe worker
+        f.pickAuto()
+        f.ensureEligibleWorker(all, autoReason = "offline") { if (it == source) null else "offline" }
+        f.auto shouldBe false
+        f.worker shouldBe source
+    }
+
+    test("toJobs with Auto marks the jobs Auto with the source machine as placeholder worker") {
+        val f = form()
+        f.worker = worker
+        f.pickAuto()
+        f.plan(emptySet(), emptySet())
+        f.toJobs(5).forEach {
+            it.auto shouldBe true
+            it.worker shouldBe source
+        }
+    }
+
     test("forceMkv changes output extensions") {
         val f = form()
         f.forceMkv = true

@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import zip.sadan.transcode.AppModel
+import zip.sadan.transcode.job.AutoPick
 import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobProgress
 import zip.sadan.transcode.job.JobState
@@ -64,6 +65,7 @@ fun QueueScreen(model: AppModel, modifier: Modifier = Modifier) {
     val jobs by model.jobStore.jobs.collectAsState()
     val progress by model.scheduler.progress.collectAsState()
     val waitReasons by model.scheduler.waitReasons.collectAsState()
+    val autoPicks by model.scheduler.autoPicks.collectAsState()
     val machines by model.machineService.machines.collectAsState()
     val settings by model.settings.settings.collectAsState()
     var logJob by remember { mutableStateOf<Job?>(null) }
@@ -104,7 +106,7 @@ fun QueueScreen(model: AppModel, modifier: Modifier = Modifier) {
         LazyColumn(Modifier.fillMaxSize()) {
             items(sorted, key = { it.id }) { job ->
                 QueueRow(
-                    model, job, progress[job.id], waitReasons[job.id], machines, onLog = { logJob = job },
+                    model, job, progress[job.id], waitReasons[job.id], autoPicks[job.id], machines, onLog = { logJob = job },
                     selected = job.id in selected,
                     onSelect = { on -> selected = if (on) selected + job.id else selected - job.id },
                     onReview = { reviewJobId = job.id },
@@ -279,7 +281,8 @@ private fun StateLabel(state: JobState) {
 
 @Composable
 private fun QueueRow(
-    model: AppModel, job: Job, progress: JobProgress?, waitReason: String?, machines: List<Machine>, onLog: () -> Unit,
+    model: AppModel, job: Job, progress: JobProgress?, waitReason: String?, autoPick: AutoPick?, machines: List<Machine>,
+    onLog: () -> Unit,
     selected: Boolean, onSelect: (Boolean) -> Unit, onReview: () -> Unit,
     /** [Scheduler.move] deltas past the row above and below within the job's group; null when there is none. */
     upDelta: Int?, downDelta: Int?,
@@ -297,7 +300,7 @@ private fun QueueRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                job.worker.label(),
+                workerText(job, autoPick),
                 Modifier.background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(8.dp))
                     .padding(horizontal = 8.dp, vertical = 2.dp),
                 style = MaterialTheme.typography.labelSmall,
@@ -324,7 +327,7 @@ private fun QueueRow(
                 style = MaterialTheme.typography.bodySmall
             )
         }
-        if (job.state in WAITING && waitReason != null) Text(
+        if ((job.state in WAITING || job.state == JobState.BlockedLowDisk) && waitReason != null) Text(
             waitReason, color = AMBER, style = MaterialTheme.typography.bodySmall
         )
         @OptIn(ExperimentalLayoutApi::class) FlowRow(
@@ -351,10 +354,16 @@ private fun QueueRow(
             if (st in REORDERABLE) {
                 TextButton(enabled = upDelta != null, onClick = { upDelta?.let { scheduler.move(job.id, it) } }) { Text("↑") }
                 TextButton(enabled = downDelta != null, onClick = { downDelta?.let { scheduler.move(job.id, it) } }) { Text("↓") }
+            }
+            if ((st in REORDERABLE || st == JobState.Staged) && !job.cleanupPending) {
+                val unbound = job.auto && st != JobState.Staged
                 Box {
                     TextButton(onClick = { moveMenu = true }) { Text("Move to…") }
                     DropdownMenu(moveMenu, { moveMenu = false }) {
-                        machines.filter { it != job.worker }.forEach { m ->
+                        if (!unbound) {
+                            DropdownMenuItem(text = { Text("Auto") }, onClick = { scheduler.reassign(job.id, null); moveMenu = false })
+                        }
+                        machines.filter { unbound || it != job.worker }.forEach { m ->
                             DropdownMenuItem(
                                 text = { Text(m.label()) },
                                 onClick = { scheduler.reassign(job.id, m); moveMenu = false })
@@ -364,6 +373,18 @@ private fun QueueRow(
             }
             TextButton(onClick = onLog) { Text("Log") }
         }
+    }
+}
+
+/** The worker chip: "Auto → box" while an Auto job waits to be placed, "box (auto)" once placed. */
+private fun workerText(job: Job, pick: AutoPick?): String {
+    job.pendingWorker?.let { return "${job.worker.label()} → ${if (job.auto) "Auto" else it.label()}" }
+    val unbound = job.auto && (job.state == JobState.Queued || job.state == JobState.BlockedLowDisk)
+    return when {
+        unbound && pick != null -> "Auto → ${pick.machine.label()}"
+        unbound -> "Auto"
+        job.auto -> "${job.worker.label()} (auto)"
+        else -> job.worker.label()
     }
 }
 

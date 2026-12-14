@@ -35,6 +35,7 @@ import zip.sadan.transcode.AppModel
 import zip.sadan.transcode.job.OutputPlanner
 import zip.sadan.transcode.job.PlannedOutput
 import zip.sadan.transcode.machine.Location
+import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineStatus
 import zip.sadan.transcode.probe.ProbeResult
 import zip.sadan.transcode.store.Settings
@@ -82,9 +83,18 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
             if (statuses[m.id].let { it == null || it is MachineStatus.Offline }) model.machineService.connect(m)
         }
     }
-    val eligibility = { m: zip.sadan.transcode.machine.Machine -> form.workerEligibility(m, statuses[m.id], model.machineService.capabilities(m)) }
-    LaunchedEffect(statuses, machines, form.preset) { form.ensureEligibleWorker(machines, eligibility) }
-    val workerReason = eligibility(form.worker)
+    val eligibility = { m: Machine -> form.workerEligibility(m, statuses[m.id], model.machineService.capabilities(m)) }
+    val pool = remember(settings, machines) { model.autoPool().filter { it in machines } }
+    LaunchedEffect(form.auto, pool) {
+        // Auto can only use connected machines: start connecting the pool when Auto is (or may become) selected.
+        if (form.auto || form.preferAuto) {
+            pool.forEach { m -> if (statuses[m.id].let { it == null || it is MachineStatus.Offline }) model.machineService.connect(m) }
+        }
+    }
+    val autoReason = form.autoEligibility(pool, eligibility)
+    LaunchedEffect(statuses, machines, form.preset, pool) { form.ensureEligibleWorker(machines, form.autoEligibility(pool, eligibility), eligibility) }
+    val workerReason = if (form.auto) autoReason else eligibility(form.worker)
+    val workerLabel = if (form.auto) "Auto" else form.worker.label()
     val canEnqueue = existing != null && plan.none { it.conflict != null } && workerReason == null && plan.isNotEmpty()
 
     AlertDialog(
@@ -93,10 +103,20 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
         text = {
             Column(Modifier.width(720.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Picker("Worker", form.worker.label(), machines, { it.label() }, eligibility) { form.pickWorker(it) }
+                    Picker(
+                        "Worker", workerLabel, listOf<Machine?>(null) + machines,
+                        { it?.label() ?: "Auto (${pool.size} machine${if (pool.size == 1) "" else "s"})" },
+                        { if (it == null) autoReason else eligibility(it) },
+                    ) { if (it == null) form.pickAuto() else form.pickWorker(it) }
                     Picker("Preset", form.preset.name, settings.presets.ifEmpty { Settings().presets }, { it.name }, { null }) { form.preset = it }
                 }
-                if (workerReason != null) Text("${form.worker.label()}: $workerReason", color = MaterialTheme.colorScheme.error)
+                if (workerReason != null) Text("$workerLabel: $workerReason", color = MaterialTheme.colorScheme.error)
+                if (form.auto && workerReason == null) {
+                    Text(
+                        "Each job goes to the machine expected to finish it first, from measured encode and copy speeds.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 Expectations(form.expectations(probes), probes.size, form.inputs.size, probing)
                 Text(
                     "Each encode is written to a hidden ${OutputPlanner.TEMP_DIR} folder next to its original. Review then replaces the original or deletes the encode.",

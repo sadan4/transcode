@@ -8,6 +8,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.longs.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain as shouldContainText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -146,6 +147,11 @@ private class Harness(
     /** When set, freeBytes throws with this message. */
     @Volatile var freeError: String? = null
     val connectRequests = CopyOnWriteArrayList<Machine>()
+    /** Machines Auto may use. */
+    @Volatile var pool: List<Machine> = emptyList()
+    @Volatile var estimator = Estimator(PerfData())
+    /** Machines missing the preset's encoders. */
+    val cannotRun: MutableSet<Machine> = ConcurrentHashMap.newKeySet()
     private val dir = Files.createTempDirectory("scheduler-spec")
     val store = JobStore(dir.resolve("jobs.json"))
     val settings = SettingsStore(dir.resolve("settings.json")).apply {
@@ -175,6 +181,9 @@ private class Harness(
         onJobFinished = { finished += it },
         recheckIntervalMs = recheckIntervalMs,
         connect = { connectRequests += it },
+        pool = { pool },
+        canRun = { m, _ -> m !in cannotRun },
+        estimator = { estimator },
     )
 
     fun state(id: String) = store.get(id)?.state
@@ -848,6 +857,162 @@ class SchedulerSpec : FunSpec({
             until { h.scheduler.waitReasons.value["a"] != null }
             h.scheduler.waitReasons.value["a"] shouldBe "waiting: box offline"
             h.fake.calls shouldHaveSize 0
+        }
+    }
+
+    context("auto") {
+        /** [rates] = byte rate per machine for the default preset (estimates go by bytes: workOf gives nothing). */
+        fun rates(vararg rates: Pair<Machine, Double>) = Estimator(
+            PerfData(encode = rates.map { (m, r) -> EncodeSample(m.id, Preset.DEFAULT.name, byteRate = r, samples = 1) }),
+        )
+
+        fun autoJob(id: String, source: Machine = Machine.Local, inputSize: Long = 1_000_000_000) =
+            job(id, worker = source, source = source, inputSize = inputSize).copy(auto = true)
+
+        test("an Auto job is bound to the machine expected to finish first and started there") {
+            val h = harness()
+            h.pool = listOf(Machine.Local, REMOTE)
+            h.estimator = rates(Machine.Local to 1e6, REMOTE to 100e6)
+            h.scheduler.start()
+            h.scheduler.enqueue(listOf(autoJob("a")))
+            until { h.fake.calls.size == 1 }
+            h.fake.calls.single().let { it.worker to it.phase } shouldBe (REMOTE to Phase.StageIn)
+            h.store.get("a")!!.worker shouldBe REMOTE
+            h.store.get("a")!!.auto shouldBe true
+        }
+
+        test("an Auto job waits for a busy fast machine rather than run on an idle slow one, with a reason") {
+            val h = harness()
+            h.pool = listOf(Machine.Local, REMOTE)
+            h.estimator = rates(Machine.Local to 1e6, REMOTE to 100e6)
+            h.scheduler.start()
+            h.scheduler.enqueue(listOf(job("busy", REMOTE, inputSize = 1_000_000_000), autoJob("a", source = REMOTE)))
+            until { h.scheduler.waitReasons.value["a"] != null }
+            h.fake.started() shouldContainExactly listOf("busy")
+            h.scheduler.waitReasons.value["a"]!! shouldContainText "auto: waiting for box"
+            h.scheduler.autoPicks.value["a"]!!.machine shouldBe REMOTE
+            h.state("a") shouldBe JobState.Queued
+
+            h.fake.finish("busy", JobState.AwaitingReview)
+            until { h.fake.calls.size == 2 }
+            h.fake.calls.last().let { Triple(it.id, it.worker, it.phase) } shouldBe Triple("a", REMOTE, Phase.Encode)
+            h.scheduler.autoPicks.value["a"] shouldBe null
+        }
+
+        test("with nothing measured, the first job stays on its source and the next spills to the free machine") {
+            val h = harness()
+            h.pool = listOf(Machine.Local, REMOTE)
+            h.scheduler.start()
+            h.scheduler.enqueue(listOf(autoJob("a"), autoJob("b")))
+            until { h.fake.calls.size == 2 }
+            h.fake.calls.map { Triple(it.id, it.worker, it.phase) } shouldContainExactlyInAnyOrder
+                listOf(Triple("a", Machine.Local, Phase.Encode), Triple("b", REMOTE, Phase.StageIn))
+        }
+
+        test("machines outside the pool, offline or missing the encoders are not used") {
+            val h = harness()
+            h.pool = listOf(Machine.Local, REMOTE)
+            h.estimator = rates(Machine.Local to 1e6, REMOTE to 100e6)
+            h.cannotRun += REMOTE
+            h.scheduler.start()
+            h.scheduler.enqueue(listOf(autoJob("a")))
+            until { h.fake.calls.size == 1 }
+            h.fake.calls.single().worker shouldBe Machine.Local
+
+            h.cannotRun.clear()
+            h.online[REMOTE] = false
+            h.scheduler.enqueue(listOf(autoJob("b")))
+            until { h.scheduler.waitReasons.value["b"] != null }
+            h.scheduler.autoPicks.value["b"]!!.machine shouldBe Machine.Local
+        }
+
+        test("no pool machine able to run it: the job waits with a reason") {
+            val h = harness()
+            h.pool = listOf(REMOTE)
+            h.cannotRun += REMOTE
+            h.scheduler.start()
+            h.scheduler.enqueue(listOf(autoJob("a")))
+            until { h.scheduler.waitReasons.value["a"] != null }
+            h.scheduler.waitReasons.value["a"]!! shouldContainText "no Auto machine online"
+            h.fake.calls shouldHaveSize 0
+        }
+
+        test("blocked for disk only when no pool machine has room; started once one has") {
+            val h = harness(free = 10)
+            h.pool = listOf(Machine.Local, REMOTE)
+            h.scheduler.start()
+            h.scheduler.enqueue(listOf(autoJob("a", inputSize = 100)))
+            until { h.state("a") == JobState.BlockedLowDisk }
+            h.store.get("a")!!.auto shouldBe true
+            h.free = 1_000
+            h.scheduler.enqueue(emptyList())
+            until { h.fake.calls.size == 1 }
+        }
+
+        test("enqueueing an Auto job asks to connect every pool machine") {
+            val h = harness()
+            h.pool = listOf(Machine.Local, REMOTE)
+            h.online[REMOTE] = false
+            h.scheduler.start()
+            h.scheduler.enqueue(listOf(autoJob("a")))
+            h.connectRequests shouldContain REMOTE
+        }
+
+        test("retry of a failed Auto job queues an unbound Auto copy") {
+            val h = harness()
+            h.store.upsert(autoJob("a").copy(worker = REMOTE, state = JobState.Failed))
+            h.scheduler.retry("a")
+            val copy = h.store.jobs.value.single { it.id != "a" }
+            copy.auto shouldBe true
+            copy.worker shouldBe Machine.Local
+        }
+
+        test("reassign to Auto (null) and back to a machine") {
+            val h = harness()
+            h.online[Machine.Local] = false
+            h.online[REMOTE] = false
+            h.scheduler.start()
+            h.scheduler.enqueue(listOf(job("a", REMOTE, source = Machine.Local)))
+            h.scheduler.reassign("a", null)
+            h.store.get("a")!!.let { (it.auto to it.worker) shouldBe (true to Machine.Local) }
+            h.scheduler.reassign("a", REMOTE)
+            h.store.get("a")!!.let { (it.auto to it.worker) shouldBe (false to REMOTE) }
+        }
+
+        test("moving a Staged job cleans up its old worker first, then runs it on the new one") {
+            val h = harness()
+            h.online[REMOTE] = false // keeps the Staged job from starting its encode there
+            h.store.upsert(job("s", REMOTE, JobState.Staged, source = Machine.Local).copy(workerJobDir = "/tmp/x/s"))
+            h.scheduler.start()
+            h.scheduler.reassign("s", Machine.Local)
+            until { h.fake.calls.size == 1 }
+            h.fake.cleaned shouldContain "s"
+            h.fake.calls.single().let { Triple(it.id, it.worker, it.phase) } shouldBe Triple("s", Machine.Local, Phase.Encode)
+            h.store.get("s")!!.pendingWorker shouldBe null
+        }
+
+        test("a Staged move whose cleanup can't finish stays Queued on the old worker until a retried cleanup succeeds") {
+            val h = harness(recheckIntervalMs = 100)
+            h.fake.cleanup = { j -> h.store.get(j.id)?.let { h.store.upsert(it.copy(cleanupPending = true, error = "cleanup pending: box offline")) } }
+            // The old worker is busy (ahead in the queue), so the Staged job waits there.
+            h.store.upsert(job("busy", REMOTE))
+            h.store.upsert(job("s", REMOTE, JobState.Staged, source = Machine.Local).copy(workerJobDir = "/tmp/x/s"))
+            h.scheduler.start()
+            until { h.fake.started() == listOf("busy") }
+            h.scheduler.reassign("s", Machine.Local)
+            until { h.fake.cleaned.contains("s") }
+            delay(50)
+            h.store.get("s")!!.let {
+                it.state shouldBe JobState.Queued
+                it.worker shouldBe REMOTE
+                it.pendingWorker shouldBe Machine.Local
+                it.cleanupPending shouldBe true
+            }
+            h.fake.started() shouldContainExactly listOf("busy")
+
+            h.fake.cleanup = { j -> h.store.get(j.id)?.let { h.store.upsert(it.copy(cleanupPending = false, error = null)) } }
+            until { h.fake.started().contains("s") }
+            h.fake.calls.last().worker shouldBe Machine.Local
         }
     }
 

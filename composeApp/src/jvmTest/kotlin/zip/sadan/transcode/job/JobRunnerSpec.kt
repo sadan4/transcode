@@ -129,6 +129,31 @@ private val localCopy: suspend (String, Location, Location, Boolean, (Double?) -
     }
 }
 
+private data class EncodeCall(val machine: Machine, val preset: String, val pixelRate: Double?, val byteRate: Double?)
+
+private class RecordingPerf : PerfRecorder {
+    val encodes = CopyOnWriteArrayList<EncodeCall>()
+    val transfers = CopyOnWriteArrayList<Triple<Machine, Machine, Double>>()
+    val ratios = CopyOnWriteArrayList<Pair<String, Double>>()
+    val live = java.util.concurrent.ConcurrentHashMap<String, Double>()
+
+    override fun encode(machine: Machine, preset: String, pixelRate: Double?, byteRate: Double?) {
+        encodes += EncodeCall(machine, preset, pixelRate, byteRate)
+    }
+
+    override fun transfer(from: Machine, to: Machine, bytesPerSec: Double) {
+        transfers += Triple(from, to, bytesPerSec)
+    }
+
+    override fun live(key: String, from: Machine, to: Machine, bytesPerSec: Double?) {
+        if (bytesPerSec == null) live.remove(key) else live[key] = bytesPerSec
+    }
+
+    override fun outRatio(preset: String, ratio: Double) {
+        ratios += preset to ratio
+    }
+}
+
 private class Env(val dir: File, sources: Map<String, File>, ctl: Path) {
     val registry = MachineRegistry(ctl)
     val settings = SettingsStore(dir.toPath().resolve("settings.json")).also { s ->
@@ -150,6 +175,7 @@ private class Env(val dir: File, sources: Map<String, File>, ctl: Path) {
         pollIntervalMs: Long = 200,
         maxBackoffMs: Long = 800,
         stageOutRetryMs: Long = 2_000,
+        perf: PerfRecorder = PerfRecorder.None,
     ) = JobRunner(
         registry = registry,
         settings = settings,
@@ -160,6 +186,7 @@ private class Env(val dir: File, sources: Map<String, File>, ctl: Path) {
         pollIntervalMs = pollIntervalMs,
         maxBackoffMs = maxBackoffMs,
         stageOutRetryMs = stageOutRetryMs,
+        perf = perf,
     )
 
     fun job(input: File, preset: Preset = FAST, output: File = File(dir, "out/${input.name}")) = Job(
@@ -957,6 +984,64 @@ class JobRunnerSpec : FunSpec({
         // Not a local worker: nothing is kept for review, the job dir is gone.
         e.jobDir(job).exists() shouldBe false
         done.reviewCopy shouldBe null
+    }
+
+    test("a pulled job reports copy rates both ways, its encode speed and output ratio; stage-in saves the frame size") {
+        val e = env("in.mkv" to shortClip)
+        val input = e.inputs.getValue("in.mkv")
+        val job = e.pulledJob(input).copy(inputSize = input.length()).also(e.store::upsert)
+        val rec = RecordingPerf()
+        // Every clock read is 6 s later: each copy takes 6 s, long enough to count as a sample.
+        var clock = 0L
+        val r = e.runner(perf = rec).apply {
+            copy = localCopy
+            monoMs = { clock += 6_000; clock }
+        }
+        val done = r.runToRest(job, e::record) { false }
+
+        done.state shouldBe JobState.AwaitingReview
+        done.inputWidth shouldBe 320
+        done.inputHeight shouldBe 240
+        rec.transfers.map { it.first to it.second } shouldBe listOf(Machine.Local to FAKE, FAKE to Machine.Local)
+        rec.transfers[0].third shouldBe input.length() * 1000.0 / 6_000
+        val (machine, preset, pixelRate, byteRate) = rec.encodes.single()
+        machine shouldBe FAKE
+        preset shouldBe FAST.name
+        (pixelRate!! > 0) shouldBe true
+        (byteRate!! > 0) shouldBe true
+        rec.ratios.single().first shouldBe FAST.name
+        rec.live shouldBe emptyMap()
+    }
+
+    test("a long copy reports its live rate while it runs and clears it after") {
+        val e = env("in.mkv" to shortClip)
+        val input = e.inputs.getValue("in.mkv")
+        val job = e.pulledJob(input).copy(inputSize = 1_200_000).also(e.store::upsert)
+        val rec = RecordingPerf()
+        var clock = 0L
+        var liveDuring: List<Double> = emptyList()
+        val r = e.runner(perf = rec).apply {
+            monoMs = { clock += 6_000; clock }
+            copy = { id, from, to, move, p ->
+                p(0.25) // 6 s in: too early for a live rate
+                p(0.5) // 12 s in
+                liveDuring = rec.live.values.toList()
+                localCopy(id, from, to, move, p)
+            }
+        }
+        r.execute(job, e::record) { false }.state shouldBe JobState.Staged
+        liveDuring shouldBe listOf(0.5 * 1_200_000 * 1000 / 12_000)
+        rec.live shouldBe emptyMap()
+    }
+
+    test("a copy quicker than the sample minimum records no rate") {
+        val e = env("in.mkv" to shortClip)
+        val input = e.inputs.getValue("in.mkv")
+        val job = e.pulledJob(input).copy(inputSize = input.length()).also(e.store::upsert)
+        val rec = RecordingPerf()
+        val r = e.runner(perf = rec).apply { copy = localCopy }
+        r.execute(job, e::record) { false }.state shouldBe JobState.Staged
+        rec.transfers.shouldBeEmpty()
     }
 
     test("Review Focus 1: Staged job whose staged input vanished -> Failed 'staged input missing', no ffmpeg launched") {
