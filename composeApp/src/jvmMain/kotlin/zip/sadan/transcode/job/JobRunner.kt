@@ -165,7 +165,7 @@ class JobRunner(
                         }
                     }
                     poll(t, onProgress)
-                    t.save(t.job.copy(state = JobState.Encoded))
+                    t.save(t.job.copy(state = JobState.Encoded, encodeEndedAt = now()))
                 }
                 Phase.StageOut -> stageOut(t, onProgress)
             }
@@ -224,6 +224,8 @@ class JobRunner(
                 encodePid = null,
                 cleanupPending = false,
                 finishedAt = null,
+                encodeStartedAt = null,
+                encodeEndedAt = null,
                 finalMoveStarted = false,
                 reviewCopy = null,
                 reviewInput = null,
@@ -318,7 +320,7 @@ class JobRunner(
         val job = t.job
         val worker = job.worker
         val jobDir = job.workerJobDir ?: throw Failure("no worker job dir")
-        t.save(job.copy(state = JobState.Encoding))
+        t.save(job.copy(state = JobState.Encoding, encodeStartedAt = now(), encodeEndedAt = null))
         val argv =
             EncodeScripts.ffmpegArgv(
                 ffmpeg = settings.settings.value.machineSettings(worker).ffmpeg,
@@ -622,6 +624,8 @@ class JobRunner(
                     encodePid = null,
                     cleanupPending = false,
                     finishedAt = null,
+                    encodeStartedAt = null,
+                    encodeEndedAt = null,
                     finalMoveStarted = false,
                 ),
             )

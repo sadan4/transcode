@@ -217,4 +217,49 @@ class BalancerSpec :
                 )
             jobs.map { plan.machine(it.id) } shouldBe listOf(BOX, BOX, Machine.Local)
         }
+
+        test("simulate gives every placed job its finish time, copy out included") {
+            // Local encodes an hour of 1080p in 1000 s; links move 1 GB in 10 s; out ratio 0.5.
+            val e = est(Machine.Local to HOUR_1080P / 1000, link = 100e6)
+            val running = job("r", state = JobState.Encoding, auto = false)
+            val waiting = job("w", auto = false)
+            val pulled = job("p", source = BOX, worker = Machine.Local, auto = false)
+            val sim =
+                Balancer.simulate(
+                    listOf(node(Machine.Local)),
+                    listOf(
+                        Balancer.Item.Pinned(
+                            running,
+                            Work(HOUR_1080P, GB),
+                            remainingSec = 100.0,
+                            running = true,
+                        ),
+                        Balancer.Item.Pinned(waiting, Work(HOUR_1080P, GB)),
+                        Balancer.Item.Pinned(pulled, Work(HOUR_1080P, GB)),
+                        auto(job("a"), candidates = setOf(Machine.Local)),
+                    ),
+                    e,
+                )
+            sim.finishSec.getValue("r") shouldBe 100.0
+            sim.finishSec.getValue("w") shouldBe 1100.0
+            // Waits for the slot (its copy in is long done), encodes, then 0.5 GB back to box.
+            sim.finishSec.getValue("p") shouldBe 2105.0
+            sim.finishSec.getValue("a") shouldBe 3100.0
+            sim.decisions.keys shouldBe setOf("a")
+        }
+
+        test(
+            "simulate leaves out a pinned job whose worker is not a node and an unplaceable Auto job",
+        ) {
+            val sim =
+                Balancer.simulate(
+                    listOf(node(Machine.Local)),
+                    listOf(
+                        Balancer.Item.Pinned(job("x", source = BOX, auto = false), Work(null, GB)),
+                        auto(job("a"), candidates = setOf(BOX)),
+                    ),
+                    est(),
+                )
+            sim.finishSec shouldBe emptyMap()
+        }
     })

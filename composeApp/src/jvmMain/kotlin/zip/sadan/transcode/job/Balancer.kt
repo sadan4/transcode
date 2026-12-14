@@ -21,13 +21,15 @@ object Balancer {
 
         /**
          * A job whose worker is fixed and that will hold one of its encode slots; [remainingSec] =
-         * time left of an encode already running, when known.
+         * time left of an encode already running, when known; [readySec] = time left of a stage-in
+         * already running, when known.
          */
         data class Pinned(
             override val job: Job,
             val work: Work,
             val remainingSec: Double? = null,
             val running: Boolean = false,
+            val readySec: Double? = null,
         ) : Item
 
         /**
@@ -52,32 +54,50 @@ object Balancer {
         data class None(val reason: String) : Decision
     }
 
-    fun plan(nodes: List<Node>, items: List<Item>, est: Estimator): Map<String, Decision> {
+    fun plan(nodes: List<Node>, items: List<Item>, est: Estimator): Map<String, Decision> =
+        simulate(nodes, items, est).decisions
+
+    /**
+     * [decisions] for the Auto items; [finishSec] = estimated seconds from now until each item's
+     * output is back on its source (copy out included), for every item that could be placed.
+     */
+    data class Simulation(val decisions: Map<String, Decision>, val finishSec: Map<String, Double>)
+
+    fun simulate(nodes: List<Node>, items: List<Item>, est: Estimator): Simulation {
         val slots = nodes.associate { it.machine to DoubleArray(it.slots.coerceAtLeast(1)) }
         val order = nodes.withIndex().associate { (i, n) -> n.machine to i }
-        val result = LinkedHashMap<String, Decision>()
+        val decisions = LinkedHashMap<String, Decision>()
+        val finish = LinkedHashMap<String, Double>()
         for (item in items) {
             val job = item.job
             when (item) {
                 is Item.Pinned -> {
                     val s = slots[job.worker] ?: continue
                     val ready =
-                        if (item.running || job.state == JobState.Staged) 0.0
-                        else
-                            est.transferSec(
-                                job.inputSize.toDouble(),
-                                job.source.machine,
-                                job.worker,
-                            )
+                        when {
+                            item.running || job.state == JobState.Staged -> 0.0
+                            item.readySec != null -> item.readySec
+                            else ->
+                                est.transferSec(
+                                    job.inputSize.toDouble(),
+                                    job.source.machine,
+                                    job.worker,
+                                )
+                        }
                     val encode =
                         item.remainingSec ?: est.encodeSec(item.work, job.worker, job.preset.name)
                     val i = s.earliest()
                     s[i] = maxOf(s[i], ready) + encode
+                    finish[job.id] = s[i] + est.copyOutSec(job, job.worker)
                 }
-                is Item.Auto -> result[job.id] = decide(item, nodes, slots, order, est)
+                is Item.Auto -> {
+                    val d = decide(item, nodes, slots, order, est)
+                    decisions[job.id] = d
+                    if (d is Decision.Pick) finish[job.id] = d.finishSec
+                }
             }
         }
-        return result
+        return Simulation(decisions, finish)
     }
 
     private fun decide(
@@ -113,7 +133,7 @@ object Balancer {
                     val m = n.machine
                     val inT = est.transferSec(bytes, src, m)
                     val encT = est.encodeSec(item.work, m, job.preset.name)
-                    val outT = est.transferSec(bytes * est.outRatio(job.preset.name), m, src)
+                    val outT = est.copyOutSec(job, m)
                     val start = maxOf(slots.getValue(m).let { it[it.earliest()] }, inT)
                     Option(m, start, encT, start + encT + outT)
                 }

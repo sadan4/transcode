@@ -1092,6 +1092,35 @@ class SchedulerSpec :
                     )
             }
 
+            test("queue ETA covers running, waiting and Auto jobs; unplaceable ones are counted") {
+                val h = harness()
+                h.pool = listOf(Machine.Local)
+                h.estimator = rates(Machine.Local to 1e6, REMOTE to 1e6)
+                h.scheduler.start()
+                h.scheduler.queueEta.value shouldBe null
+                h.scheduler.enqueue(
+                    listOf(
+                        job("a", inputSize = 1_000_000_000),
+                        job("b", inputSize = 1_000_000_000),
+                        autoJob("c"),
+                    ),
+                )
+                until { h.scheduler.queueEta.value?.jobs == 3 }
+                // Local runs one at a time, 1000 s each; c (Auto) can only go to Local.
+                h.scheduler.queueEta.value!!.finishSec shouldBe 3000.0
+                h.scheduler.queueEta.value!!.unestimated shouldBe 0
+
+                h.cannotRun += Machine.Local
+                h.scheduler.enqueue(listOf(autoJob("d")))
+                until { h.scheduler.queueEta.value?.jobs == 4 }
+                h.scheduler.queueEta.value!!.unestimated shouldBe 2
+
+                listOf("c", "d").forEach { h.scheduler.cancel(it) }
+                h.fake.finish("a", JobState.AwaitingReview)
+                h.fake.finish("b", JobState.AwaitingReview)
+                until { h.scheduler.queueEta.value == null }
+            }
+
             test("machines outside the pool, offline or missing the encoders are not used") {
                 val h = harness()
                 h.pool = listOf(Machine.Local, REMOTE)

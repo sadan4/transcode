@@ -87,6 +87,10 @@ data class Job(
     val reviewInput: String? = null,
     val createdAt: Long,
     val finishedAt: Long? = null,
+    /** Wall-clock ms when ffmpeg was launched for the current attempt. */
+    val encodeStartedAt: Long? = null,
+    /** Wall-clock ms when that encode finished (the job became Encoded). */
+    val encodeEndedAt: Long? = null,
     /**
      * The scheduler picks the worker when the job leaves the queue (see [Balancer]); it keeps that
      * worker after.

@@ -263,6 +263,10 @@ class Estimator(
         return bytes / DEFAULT_LINK
     }
 
+    /** Time to copy [job]'s encode from [worker] back to its source. */
+    fun copyOutSec(job: Job, worker: Machine): Double =
+        transferSec(job.inputSize * outRatio(job.preset.name), worker, job.source.machine)
+
     fun outRatio(preset: String): Double =
         data.outRatios.firstOrNull { it.preset == preset }?.ratio ?: DEFAULT_OUT_RATIO
 

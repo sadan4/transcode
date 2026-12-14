@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job as Coroutine
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -139,6 +140,11 @@ class Scheduler(
      */
     val waitReasons: StateFlow<Map<String, String>> = _waitReasons
 
+    private val _queueEta = MutableStateFlow<QueueEta?>(null)
+
+    /** When the unfinished jobs should all be back on their sources; null when none are left. */
+    val queueEta: StateFlow<QueueEta?> = _queueEta
+
     /**
      * Cleans up Interrupted and cleanupPending jobs, then dispatches; the first tick re-attaches
      * every encode.
@@ -154,6 +160,13 @@ class Scheduler(
             requestConnections(jobs.filter { !it.state.terminal || it.cleanupPending })
             loop = scope.launch {
                 launch { settings.settings.collect { signal() } }
+                // Running jobs' progress moves the ETA between ticks; at most once a second.
+                launch {
+                    _progress.collect {
+                        _queueEta.value = guarded("queue eta") { estimateQueue(store.jobs.value) }
+                        delay(ETA_REFRESH_MS)
+                    }
+                }
                 while (true) {
                     guard("dispatch") { dispatch() }
                     withTimeoutOrNull(nextWaitMs()) { wake.receive() }
@@ -433,7 +446,82 @@ class Scheduler(
         } finally {
             _waitReasons.value = reasons
             _autoPicks.value = picks
+            _queueEta.value = guarded("queue eta") { estimateQueue(store.jobs.value) }
         }
+    }
+
+    /**
+     * Simulates every unfinished job over its worker's encode slots (Auto jobs over the online pool
+     * machines that can run them, ignoring disk space) and returns when the last output is back.
+     * Copies are not limited to their transfer slots, so this leans optimistic.
+     */
+    private fun estimateQueue(jobs: List<Job>): QueueEta? {
+        val pending = jobs.filter { it.state in QUEUED_FOR_ETA && !it.cleanupPending }
+        if (pending.isEmpty()) return null
+        val nowMs = System.currentTimeMillis()
+        val est = guarded("estimator") { estimator() } ?: Estimator(PerfData())
+        val progress = _progress.value
+        val s = settings.settings.value
+        val unbound = pending.filter { it.awaitsBinding() }
+        val autoNodes =
+            if (unbound.isEmpty()) emptyList()
+            else guarded("pool") { pool() }.orEmpty().distinct().filter { online(it) }
+        val nodes =
+            (pending.filter { !it.awaitsBinding() }.map { it.worker } + autoNodes).distinct().map {
+                Balancer.Node(it, s.machineSettings(it).maxConcurrent, Long.MAX_VALUE)
+            }
+        val canRunCache = HashMap<Pair<Machine, String>, Boolean>()
+        // Copies out of finished encodes hold no encode slot.
+        val tails = HashMap<String, Double>()
+        val items = ArrayList<Balancer.Item>()
+        for (job in pending) {
+            val p = progress[job.id]
+            val left = p?.fraction?.let { (1 - it).coerceIn(0.0, 1.0) } ?: 1.0
+            when {
+                job.state == JobState.Encoded -> tails[job.id] = est.copyOutSec(job, job.worker)
+                job.state == JobState.StagingOut ->
+                    tails[job.id] = est.copyOutSec(job, job.worker) * left
+                job.awaitsBinding() -> {
+                    val w = synchronized(lock) { work[job.id] } ?: Work(null, job.inputSize)
+                    val candidates =
+                        autoNodes
+                            .filter { m ->
+                                canRunCache.getOrPut(m to job.preset.name) {
+                                    guarded("canRun $m") { canRun(m, job.preset) } == true
+                                }
+                            }
+                            .toSet()
+                    items += Balancer.Item.Auto(job, w, candidates)
+                }
+                job.state == JobState.Encoding -> {
+                    val remaining =
+                        p?.etaSeconds?.toDouble()
+                            ?: job.encodeStartedAt?.let { started ->
+                                val full =
+                                    est.encodeSec(job.knownWork(), job.worker, job.preset.name)
+                                (full - (nowMs - started) / 1000.0).coerceAtLeast(0.0)
+                            }
+                    items += Balancer.Item.Pinned(job, job.knownWork(), remaining, running = true)
+                }
+                job.state == JobState.StagingIn -> {
+                    val copy =
+                        est.transferSec(job.inputSize.toDouble(), job.source.machine, job.worker)
+                    items += Balancer.Item.Pinned(job, job.knownWork(), readySec = copy * left)
+                }
+                else -> items += Balancer.Item.Pinned(job, job.knownWork())
+            }
+        }
+        // Running encodes hold their slots first, then the rest in queue order (as planAuto).
+        val ordered =
+            items.filter { it is Balancer.Item.Pinned && it.running } +
+                items.filter { !(it is Balancer.Item.Pinned && it.running) }
+        val finish = Balancer.simulate(nodes, ordered, est).finishSec + tails
+        return QueueEta(
+            atMs = nowMs,
+            finishSec = finish.values.maxOrNull(),
+            jobs = pending.size,
+            unestimated = pending.count { it.id !in finish },
+        )
     }
 
     /** Holding [lock]. A moved Staged job whose old worker is cleaned up goes to its new worker. */
@@ -941,8 +1029,20 @@ class Scheduler(
         const val NOT_REMOVED = "not removed until cleanup succeeds"
         /** Fewest waiting Auto jobs planned per tick (else twice the pool's encode slots). */
         const val MIN_LOOKAHEAD = 4
+        const val ETA_REFRESH_MS = 1_000L
         val RETRYABLE =
             setOf(JobState.Failed, JobState.Cancelled, JobState.Interrupted, JobState.Rejected)
+        /** Jobs still on their way to review. */
+        val QUEUED_FOR_ETA =
+            setOf(
+                JobState.Queued,
+                JobState.BlockedLowDisk,
+                JobState.StagingIn,
+                JobState.Staged,
+                JobState.Encoding,
+                JobState.Encoded,
+                JobState.StagingOut,
+            )
         val REASSIGNABLE =
             setOf(JobState.Queued, JobState.BlockedLowDisk, JobState.Interrupted, JobState.Failed)
 
@@ -966,3 +1066,10 @@ class Scheduler(
  * Where a waiting Auto job would run now; [finishSec] = estimated seconds until its output is back.
  */
 data class AutoPick(val machine: Machine, val finishSec: Double)
+
+/**
+ * [finishSec] = estimated seconds after [atMs] (wall clock) until the last of [jobs] unfinished
+ * jobs is back for review; null when none could be estimated. [unestimated] jobs (no online machine
+ * can run them) are not counted in it.
+ */
+data class QueueEta(val atMs: Long, val finishSec: Double?, val jobs: Int, val unestimated: Int)

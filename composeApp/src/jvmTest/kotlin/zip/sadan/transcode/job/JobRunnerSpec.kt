@@ -6,6 +6,7 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.longs.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -352,6 +353,8 @@ class JobRunnerSpec :
             result.state shouldBe JobState.AwaitingReview
             result.encodePid shouldBe null
             result.finishedAt.shouldNotBeNull()
+            val started = result.encodeStartedAt.shouldNotBeNull()
+            result.encodeEndedAt.shouldNotBeNull() shouldBeGreaterThanOrEqual started
             e.store.get(job.id) shouldBe result
             val out = File(job.output.path)
             out.exists() shouldBe true
@@ -628,11 +631,15 @@ class JobRunnerSpec :
                 val saved = e.store.get(job.id)!!
                 pid = saved.encodePid.shouldNotBeNull()
                 saved.state shouldBe JobState.Encoding
+                val started = saved.encodeStartedAt.shouldNotBeNull()
                 alive(pid) shouldBe true
                 e.jobDir(job).exists() shouldBe true
 
                 val result = e.runner().runToRest(saved, e::record) { false }
                 result.state shouldBe JobState.AwaitingReview
+                // A re-attach keeps the original start.
+                result.encodeStartedAt shouldBe started
+                result.encodeEndedAt.shouldNotBeNull()
                 File(job.output.path).exists() shouldBe true
                 e.keptForReview(job)
             } finally {

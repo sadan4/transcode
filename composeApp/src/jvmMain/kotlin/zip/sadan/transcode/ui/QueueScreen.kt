@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,13 +44,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import zip.sadan.transcode.AppModel
 import zip.sadan.transcode.job.AutoPick
 import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobProgress
 import zip.sadan.transcode.job.JobState
+import zip.sadan.transcode.job.QueueEta
 import zip.sadan.transcode.job.QueueGroup
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.review.VerifyReport
@@ -70,6 +76,7 @@ fun QueueScreen(model: AppModel, modifier: Modifier = Modifier) {
     val autoPicks by model.scheduler.autoPicks.collectAsState()
     val machines by model.machineService.machines.collectAsState()
     val settings by model.settings.settings.collectAsState()
+    val queueEta by model.scheduler.queueEta.collectAsState()
     var logJob by remember { mutableStateOf<Job?>(null) }
     var reviewJobId by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
@@ -81,7 +88,10 @@ fun QueueScreen(model: AppModel, modifier: Modifier = Modifier) {
     val chosen = awaiting.filter { it.id in selected }
 
     Column(modifier.fillMaxSize()) {
-        Text("Queue", Modifier.padding(12.dp), style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Queue", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            queueEta?.let { QueueEtaText(it) }
+        }
         HorizontalDivider()
         if (awaiting.isNotEmpty()) {
             Row(
@@ -382,6 +392,7 @@ private fun QueueRow(
             )
             StateLabel(job.state)
         }
+        EncodeTime(job)
         if (job.state.active) {
             val fraction = progress?.fraction
             if (fraction == null) {
@@ -477,6 +488,63 @@ private fun QueueRow(
             TextButton(onClick = onLog) { Text("Log") }
         }
     }
+}
+
+/** Wall-clock ms, updated every second while composed. */
+@Composable
+private fun ticking(): Long {
+    val now by
+        produceState(System.currentTimeMillis()) {
+            while (true) {
+                delay(1000)
+                value = System.currentTimeMillis()
+            }
+        }
+    return now
+}
+
+private val clockFormat = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
+
+/** "4 jobs · ETA 1:05:12 (14:32)", counting down between scheduler ticks. */
+@Composable
+private fun QueueEtaText(eta: QueueEta) {
+    val now = ticking()
+    val parts = mutableListOf(if (eta.jobs == 1) "1 job" else "${eta.jobs} jobs")
+    eta.finishSec?.let { sec ->
+        val left = (sec - (now - eta.atMs) / 1000.0).coerceAtLeast(0.0)
+        val at = clockFormat.format(Instant.ofEpochMilli(now + (left * 1000).toLong()))
+        parts += "ETA ${formatDuration(left)} ($at)"
+    }
+    if (eta.unestimated > 0) parts += "${eta.unestimated} not estimated"
+    Text(
+        parts.joinToString(" · "),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** Time since the encode started, live while it runs, then how long it took. */
+@Composable
+private fun EncodeTime(job: Job) {
+    val started = job.encodeStartedAt ?: return
+    val text =
+        when (job.state) {
+            JobState.Encoding -> "Elapsed ${formatDuration((ticking() - started) / 1000.0)}"
+            JobState.Encoded,
+            JobState.StagingOut,
+            JobState.AwaitingReview,
+            JobState.Accepted,
+            JobState.Rejected -> {
+                val ended = job.encodeEndedAt ?: return
+                "Encoded in ${formatDuration((ended - started) / 1000.0)}"
+            }
+            else -> return
+        }
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 /** The worker chip: "Auto → box" while an Auto job waits to be placed, "box (auto)" once placed. */
