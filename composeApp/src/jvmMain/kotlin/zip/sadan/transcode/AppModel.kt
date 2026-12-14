@@ -13,10 +13,10 @@ import zip.sadan.transcode.fs.RemoteFileLister
 import zip.sadan.transcode.fs.WindowsFileLister
 import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobRunner
-import zip.sadan.transcode.job.PerfStats
 import zip.sadan.transcode.job.Scheduler
 import zip.sadan.transcode.job.Transfer
-import zip.sadan.transcode.job.Work
+import zip.sadan.transcode.job.perf.PerfStats
+import zip.sadan.transcode.job.perf.Work
 import zip.sadan.transcode.machine.AppPaths
 import zip.sadan.transcode.machine.Capabilities
 import zip.sadan.transcode.machine.DiskFree
@@ -25,7 +25,6 @@ import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.machine.MachineService
 import zip.sadan.transcode.machine.MachineStatus
 import zip.sadan.transcode.machine.RemoteOs
-import zip.sadan.transcode.machine.run
 import zip.sadan.transcode.probe.Ffprobe
 import zip.sadan.transcode.review.Player
 import zip.sadan.transcode.review.ReviewActions
@@ -64,6 +63,7 @@ class AppModel(
         )
     private val streamServer = StreamServer(registry)
     val player = Player(registry, transfer, streamServer::url)
+
     // Through the scheduler: a job with cleanup pending is cleaned up before it leaves the queue.
     val reviewActions: ReviewActions =
         ReviewActions(

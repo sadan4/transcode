@@ -49,9 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import zip.sadan.transcode.AppModel
 import zip.sadan.transcode.Preset
-import zip.sadan.transcode.job.Estimator
-import zip.sadan.transcode.job.PerfData
 import zip.sadan.transcode.job.QueueGroup
+import zip.sadan.transcode.job.perf.Estimator
+import zip.sadan.transcode.job.perf.PerfData
 import zip.sadan.transcode.machine.Capabilities
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineStatus

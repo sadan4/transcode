@@ -21,5 +21,3 @@ sealed interface Machine {
             get() = "ssh:$alias"
     }
 }
-
-@Serializable data class Location(val machine: Machine, val path: String)

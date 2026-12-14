@@ -3,17 +3,6 @@ package zip.sadan.transcode.job
 import zip.sadan.transcode.fs.PosixPath
 
 /**
- * [output] is where the encode is written; [target] is where review's replace moves it, over or
- * next to [input].
- */
-data class PlannedOutput(
-    val input: String,
-    val output: String,
-    val target: String,
-    val conflict: String?,
-)
-
-/**
  * Encodes go to a hidden [TEMP_DIR] next to each original, on the same filesystem, so replacing the
  * original after review is a rename.
  */

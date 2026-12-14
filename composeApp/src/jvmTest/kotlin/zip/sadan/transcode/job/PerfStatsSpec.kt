@@ -5,6 +5,12 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
 import java.io.File
+import zip.sadan.transcode.job.perf.EncodeSample
+import zip.sadan.transcode.job.perf.Estimator
+import zip.sadan.transcode.job.perf.LinkSample
+import zip.sadan.transcode.job.perf.PerfData
+import zip.sadan.transcode.job.perf.PerfStats
+import zip.sadan.transcode.job.perf.Work
 import zip.sadan.transcode.machine.Machine
 
 private val BOX = Machine.Remote("box")

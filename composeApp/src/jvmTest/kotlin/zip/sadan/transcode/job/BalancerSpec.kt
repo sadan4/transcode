@@ -4,6 +4,11 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import zip.sadan.transcode.Preset
+import zip.sadan.transcode.job.perf.EncodeSample
+import zip.sadan.transcode.job.perf.Estimator
+import zip.sadan.transcode.job.perf.LinkSample
+import zip.sadan.transcode.job.perf.PerfData
+import zip.sadan.transcode.job.perf.Work
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 

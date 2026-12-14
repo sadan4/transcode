@@ -1,16 +1,9 @@
 package zip.sadan.transcode.log
 
-import ch.qos.logback.core.PropertyDefinerBase
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineExceptionHandler
-import zip.sadan.transcode.machine.AppPaths
 
 private val logger = KotlinLogging.logger {}
-
-/** Gives `logback.xml` the log folder, so [AppPaths] stays the one place paths are decided. */
-class LogDirDefiner : PropertyDefinerBase() {
-    override fun getPropertyValue(): String = AppPaths.logDir.toString()
-}
 
 object Logging {
     /** Logs exceptions no one caught, on any thread, before the default handler prints them. */

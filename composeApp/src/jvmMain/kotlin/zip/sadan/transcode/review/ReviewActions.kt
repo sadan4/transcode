@@ -17,7 +17,6 @@ import zip.sadan.transcode.machine.CommandRunner
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
-import zip.sadan.transcode.machine.run
 import zip.sadan.transcode.probe.Ffprobe
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
@@ -270,5 +269,3 @@ class ReviewActions(
             Location(job.source.machine, OutputPlanner.targetFor(job.source.path, job.output.path))
     }
 }
-
-class ReviewException(message: String) : Exception(message)

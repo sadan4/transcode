@@ -1,4 +1,4 @@
-package zip.sadan.transcode.job
+package zip.sadan.transcode.job.perf
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Files
@@ -9,73 +9,10 @@ import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import zip.sadan.transcode.machine.Machine
 
 private val logger = KotlinLogging.logger {}
-
-/**
- * Measured encode throughput of one machine for one preset: [pixelRate] in pixel-seconds of source
- * per wall second (width × height × ffmpeg's realtime speed), [byteRate] in source bytes per wall
- * second.
- */
-@Serializable
-data class EncodeSample(
-    val machine: String,
-    val preset: String,
-    val pixelRate: Double? = null,
-    val byteRate: Double? = null,
-    val samples: Int = 0,
-)
-
-/**
- * Measured copy throughput from one machine to another (directed: uplinks and downlinks differ).
- */
-@Serializable
-data class LinkSample(
-    val from: String,
-    val to: String,
-    val bytesPerSec: Double,
-    val samples: Int = 0,
-)
-
-/** Encode output size / input size for one preset. */
-@Serializable data class RatioSample(val preset: String, val ratio: Double, val samples: Int = 0)
-
-@Serializable
-data class PerfData(
-    val encode: List<EncodeSample> = emptyList(),
-    val links: List<LinkSample> = emptyList(),
-    val outRatios: List<RatioSample> = emptyList(),
-)
-
-/** Where [JobRunner] reports what it measured; [PerfStats] in the app. */
-interface PerfRecorder {
-    fun encode(machine: Machine, preset: String, pixelRate: Double?, byteRate: Double?)
-
-    fun transfer(from: Machine, to: Machine, bytesPerSec: Double)
-
-    /** The current rate of the copy [key] is running, or null once it ended. */
-    fun live(key: String, from: Machine, to: Machine, bytesPerSec: Double?)
-
-    fun outRatio(preset: String, ratio: Double)
-
-    object None : PerfRecorder {
-        override fun encode(
-            machine: Machine,
-            preset: String,
-            pixelRate: Double?,
-            byteRate: Double?,
-        ) = Unit
-
-        override fun transfer(from: Machine, to: Machine, bytesPerSec: Double) = Unit
-
-        override fun live(key: String, from: Machine, to: Machine, bytesPerSec: Double?) = Unit
-
-        override fun outRatio(preset: String, ratio: Double) = Unit
-    }
-}
 
 /**
  * Learned encode and link speeds, persisted to [file] as exponentially weighted averages (recent
@@ -219,72 +156,5 @@ class PerfStats(private val file: Path) : PerfRecorder {
             }
 
         private fun Double?.usable(): Double? = this?.takeIf { it.isFinite() && it > 0.0 }
-    }
-}
-
-/**
- * Source work of one job: [pixelSeconds] = width × height × duration when the source could be
- * probed.
- */
-data class Work(val pixelSeconds: Double?, val bytes: Long)
-
-/**
- * Time estimates from learned rates. What hasn't been measured is guessed optimistically, so the
- * balancer tries it and learns: an unmeasured machine encodes as fast as the fastest one measured
- * for that preset, and an unmeasured link runs at [DEFAULT_LINK].
- */
-class Estimator(
-    private val data: PerfData,
-    private val liveLinks: Map<Pair<String, String>, Double> = emptyMap(),
-) {
-    fun encodeSec(work: Work, machine: Machine, preset: String): Double {
-        val forPreset = data.encode.filter { it.preset == preset }
-        val mine = forPreset.firstOrNull { it.machine == machine.id }
-        val ps = work.pixelSeconds
-        if (ps != null) {
-            val rate =
-                mine?.pixelRate
-                    ?: forPreset.mapNotNull { it.pixelRate }.maxOrNull()
-                    ?: DEFAULT_PIXEL_RATE
-            return ps / rate
-        }
-        val rate =
-            mine?.byteRate ?: forPreset.mapNotNull { it.byteRate }.maxOrNull() ?: DEFAULT_BYTE_RATE
-        return work.bytes / rate
-    }
-
-    /**
-     * Copy time; a remote-to-remote copy without its own measurement goes through Local (as
-     * [Transfer] does).
-     */
-    fun transferSec(bytes: Double, from: Machine, to: Machine): Double {
-        if (from == to || bytes <= 0) return 0.0
-        link(from, to)?.let {
-            return bytes / it
-        }
-        if (from is Machine.Remote && to is Machine.Remote) {
-            return bytes / (link(from, Machine.Local) ?: DEFAULT_LINK) +
-                bytes / (link(Machine.Local, to) ?: DEFAULT_LINK)
-        }
-        return bytes / DEFAULT_LINK
-    }
-
-    /** Time to copy [job]'s encode from [worker] back to its source. */
-    fun copyOutSec(job: Job, worker: Machine): Double =
-        transferSec(job.inputSize * outRatio(job.preset.name), worker, job.source.machine)
-
-    fun outRatio(preset: String): Double =
-        data.outRatios.firstOrNull { it.preset == preset }?.ratio ?: DEFAULT_OUT_RATIO
-
-    private fun link(from: Machine, to: Machine): Double? =
-        liveLinks[from.id to to.id]
-            ?: data.links.firstOrNull { it.from == from.id && it.to == to.id }?.bytesPerSec
-
-    companion object {
-        /** 1080p at realtime. */
-        const val DEFAULT_PIXEL_RATE = 1920.0 * 1080.0
-        const val DEFAULT_BYTE_RATE = 1_000_000.0
-        const val DEFAULT_LINK = 100_000_000.0
-        const val DEFAULT_OUT_RATIO = 0.5
     }
 }

@@ -18,7 +18,6 @@ import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.machine.WindowsCommands
-import zip.sadan.transcode.machine.run
 import zip.sadan.transcode.store.MachineSettings
 
 private val sshHost: String? = System.getenv("TRANSCODE_SSH_TEST_HOST")

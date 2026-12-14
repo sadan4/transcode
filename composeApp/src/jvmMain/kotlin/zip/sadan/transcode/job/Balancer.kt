@@ -1,5 +1,7 @@
 package zip.sadan.transcode.job
 
+import zip.sadan.transcode.job.perf.Estimator
+import zip.sadan.transcode.job.perf.Work
 import zip.sadan.transcode.machine.Machine
 
 /**

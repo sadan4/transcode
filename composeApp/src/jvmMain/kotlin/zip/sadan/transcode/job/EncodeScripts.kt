@@ -3,31 +3,6 @@ package zip.sadan.transcode.job
 import zip.sadan.transcode.machine.ShellQuote
 
 /**
- * What the status script saw in a worker job dir. [progressLines] is the tail of `progress.log`,
- * [stderrLines] the tail of `stderr.log`.
- */
-sealed interface EncodeStatus {
-    val progressLines: List<String>
-    val stderrLines: List<String>
-
-    data class Running(
-        override val progressLines: List<String>,
-        override val stderrLines: List<String> = emptyList(),
-    ) : EncodeStatus
-
-    data class Exited(
-        val code: Int,
-        override val progressLines: List<String>,
-        override val stderrLines: List<String> = emptyList(),
-    ) : EncodeStatus
-
-    data class Gone(
-        override val progressLines: List<String>,
-        override val stderrLines: List<String> = emptyList(),
-    ) : EncodeStatus
-}
-
-/**
  * Fixed shell templates for the detached encode. Each runs as `sh -c <script>` through the worker's
  * runner and interpolates values only through [ShellQuote].
  *

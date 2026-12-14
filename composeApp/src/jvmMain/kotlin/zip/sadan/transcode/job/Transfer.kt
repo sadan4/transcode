@@ -10,15 +10,12 @@ import kotlinx.coroutines.withContext
 import zip.sadan.transcode.fs.PosixPath
 import zip.sadan.transcode.machine.Cmd
 import zip.sadan.transcode.machine.CommandRunner
+import zip.sadan.transcode.machine.CommandRunner.Companion.start
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.machine.ShellQuote
 import zip.sadan.transcode.machine.SshRunner
-import zip.sadan.transcode.machine.run
-import zip.sadan.transcode.machine.start
-
-class TransferException(message: String) : Exception(message)
 
 class Transfer(
     private val registry: MachineRegistry,

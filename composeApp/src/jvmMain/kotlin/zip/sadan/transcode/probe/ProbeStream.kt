@@ -4,24 +4,6 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-
-@Serializable
-data class ProbeFormat(
-    val filename: String? = null,
-    @SerialName("format_name") val formatName: String? = null,
-    @SerialName("format_long_name") val formatLongName: String? = null,
-    val duration: String? = null,
-    val size: String? = null,
-    @SerialName("bit_rate") val bitRate: String? = null,
-    val tags: Map<String, String> = emptyMap(),
-) {
-    val durationSec: Double?
-        get() = duration?.toDoubleOrNull()
-
-    val sizeBytes: Long?
-        get() = size?.toLongOrNull()
-}
 
 @Serializable
 data class ProbeStream(
@@ -104,45 +86,4 @@ data class ProbeStream(
 
     private fun formatFps(v: Double): String =
         BigDecimal(v).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
-}
-
-@Serializable data class ProbeSideData(@SerialName("side_data_type") val type: String? = null)
-
-@Serializable
-data class ProbeChapter(
-    @SerialName("start_time") val startTime: String? = null,
-    @SerialName("end_time") val endTime: String? = null,
-    val tags: Map<String, String> = emptyMap(),
-)
-
-data class ProbeResult(
-    val format: ProbeFormat,
-    val streams: List<ProbeStream>,
-    val rawJson: String,
-    val chapters: List<ProbeChapter> = emptyList(),
-) {
-    /** The first video stream with a size, cover art aside. */
-    val mainVideo: ProbeStream?
-        get() = streams.firstOrNull {
-            it.codecType == "video" &&
-                it.width != null &&
-                it.height != null &&
-                it.disposition["attached_pic"] != 1
-        }
-}
-
-@Serializable
-private data class ProbeDocument(
-    val format: ProbeFormat = ProbeFormat(),
-    val streams: List<ProbeStream> = emptyList(),
-    val chapters: List<ProbeChapter> = emptyList(),
-)
-
-object ProbeParser {
-    private val json = Json { ignoreUnknownKeys = true }
-
-    fun parse(json: String): ProbeResult {
-        val doc = this.json.decodeFromString<ProbeDocument>(json)
-        return ProbeResult(doc.format, doc.streams, json, doc.chapters)
-    }
 }

@@ -6,34 +6,6 @@ import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 
 @Serializable
-enum class JobState {
-    Queued,
-    BlockedLowDisk,
-    StagingIn,
-    /** Source copied into the worker job dir and probed; waits for an encode slot. */
-    Staged,
-    Encoding,
-    /**
-     * ffmpeg exited 0; the output waits in the worker job dir (encodePid kept) for its stage-out.
-     * With an error set, an earlier stage-out failed and is retried later.
-     */
-    Encoded,
-    StagingOut,
-    AwaitingReview,
-    Accepted,
-    Rejected,
-    Failed,
-    Cancelled,
-    Interrupted;
-
-    val active
-        get() = this in setOf(StagingIn, Encoding, StagingOut)
-
-    val terminal
-        get() = this in setOf(Accepted, Rejected, Failed, Cancelled)
-}
-
-@Serializable
 data class Job(
     val id: String,
     val source: Location,
@@ -104,49 +76,34 @@ data class Job(
 ) {
     fun withLog(lines: List<String>): Job = copy(log = lines.takeLast(MAX_LOG_LINES))
 
+    /**
+     * The phase a job that isn't running starts next; null when it has none (finished, failed,
+     * mid-phase, ...).
+     */
+    fun nextPhase(): Phase? =
+        when (state) {
+            JobState.Queued,
+            JobState.BlockedLowDisk -> if (needsCopy) Phase.StageIn else Phase.Encode
+
+            JobState.Staged -> Phase.Encode
+            JobState.Encoding -> if (encodePid != null) Phase.Encode else null
+            JobState.Encoded -> Phase.StageOut
+            else -> null
+        }
+
+    /** Copies between machines hold a transfer slot; encodes and same-machine copies don't. */
+    fun usesTransferSlot(phase: Phase): Boolean =
+        when (phase) {
+            Phase.StageIn -> true
+            Phase.Encode -> false
+            Phase.StageOut -> needsCopy
+        }
+
     companion object {
         const val MAX_LOG_LINES = 200
+
+        /** The source must be copied to the worker (and the output copied back across machines). */
+        val Job.needsCopy: Boolean
+            get() = source.machine != worker
     }
 }
-
-/** One executor run: what a job does next, and which slot it holds while doing it. */
-enum class Phase {
-    StageIn,
-    Encode,
-    StageOut,
-}
-
-/** The source must be copied to the worker (and the output copied back across machines). */
-val Job.needsCopy: Boolean
-    get() = source.machine != worker
-
-/**
- * The phase a job that isn't running starts next; null when it has none (finished, failed,
- * mid-phase, ...).
- */
-fun Job.nextPhase(): Phase? =
-    when (state) {
-        JobState.Queued,
-        JobState.BlockedLowDisk -> if (needsCopy) Phase.StageIn else Phase.Encode
-        JobState.Staged -> Phase.Encode
-        JobState.Encoding -> if (encodePid != null) Phase.Encode else null
-        JobState.Encoded -> Phase.StageOut
-        else -> null
-    }
-
-/** Copies between machines hold a transfer slot; encodes and same-machine copies don't. */
-fun Job.usesTransferSlot(phase: Phase): Boolean =
-    when (phase) {
-        Phase.StageIn -> true
-        Phase.Encode -> false
-        Phase.StageOut -> needsCopy
-    }
-
-data class JobProgress(
-    val phase: JobState,
-    val fraction: Double?,
-    val fps: Double?,
-    val speed: Double?,
-    val etaSeconds: Long?,
-    val reconnecting: Boolean = false,
-)

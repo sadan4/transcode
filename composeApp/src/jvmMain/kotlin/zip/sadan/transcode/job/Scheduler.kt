@@ -15,6 +15,9 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import zip.sadan.transcode.Preset
+import zip.sadan.transcode.job.perf.Estimator
+import zip.sadan.transcode.job.perf.PerfData
+import zip.sadan.transcode.job.perf.Work
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
@@ -1065,14 +1068,3 @@ class Scheduler(
     }
 }
 
-/**
- * Where a waiting Auto job would run now; [finishSec] = estimated seconds until its output is back.
- */
-data class AutoPick(val machine: Machine, val finishSec: Double)
-
-/**
- * [finishSec] = estimated seconds after [atMs] (wall clock) until the last of [jobs] unfinished
- * jobs is back for review; null when none could be estimated. [unestimated] jobs (no online machine
- * can run them) are not counted in it.
- */
-data class QueueEta(val atMs: Long, val finishSec: Double?, val jobs: Int, val unestimated: Int)

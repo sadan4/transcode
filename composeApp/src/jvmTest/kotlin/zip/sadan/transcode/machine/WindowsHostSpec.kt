@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.first
 import zip.sadan.transcode.fs.WindowsFileLister
 import zip.sadan.transcode.job.Transfer
 import zip.sadan.transcode.store.MachineSettings
+import zip.sadan.transcode.store.SettingsStore
 
 private val windowsHost: String? = System.getenv("TRANSCODE_SSH_WINDOWS_TEST_HOST")
 
@@ -45,7 +46,7 @@ class WindowsHostSpec :
                 val svc =
                     MachineService(
                         reg,
-                        zip.sadan.transcode.store.SettingsStore(tmp.resolve("s.json")),
+                        SettingsStore(tmp.resolve("s.json")),
                         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default),
                         tmp.resolve("none"),
                     )

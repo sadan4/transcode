@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import zip.sadan.transcode.Preset
+import zip.sadan.transcode.job.perf.PerfRecorder
 import zip.sadan.transcode.machine.Capabilities
 import zip.sadan.transcode.machine.Cmd
 import zip.sadan.transcode.machine.CommandResult
@@ -38,8 +39,6 @@ import zip.sadan.transcode.machine.RemoteCommands
 import zip.sadan.transcode.machine.RemoteOs
 import zip.sadan.transcode.machine.RunningProcess
 import zip.sadan.transcode.machine.SshRunner
-import zip.sadan.transcode.machine.run
-import zip.sadan.transcode.machine.start
 import zip.sadan.transcode.preset.AudioCodec
 import zip.sadan.transcode.preset.AudioSource
 import zip.sadan.transcode.preset.PresetBuilder

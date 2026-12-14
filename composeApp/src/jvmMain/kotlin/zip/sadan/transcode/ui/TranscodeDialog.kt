@@ -38,6 +38,7 @@ import zip.sadan.transcode.job.PlannedOutput
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineStatus
+import zip.sadan.transcode.preset.Note
 import zip.sadan.transcode.probe.ProbeResult
 import zip.sadan.transcode.store.Settings
 
@@ -223,7 +224,7 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
 
 @Composable
 private fun Expectations(
-    notes: List<zip.sadan.transcode.preset.Note>,
+    notes: List<Note>,
     probed: Int,
     total: Int,
     probing: Boolean,

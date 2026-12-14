@@ -14,7 +14,8 @@ private val logger = KotlinLogging.logger {}
 class LoggedRunner(private val inner: CommandRunner) : CommandRunner by inner {
     override suspend fun run(cmd: Cmd): CommandResult {
         val n = counter.incrementAndGet()
-        logger.debug { "#$n ${machine.id} run: ${describe(cmd)}" }
+        logger.debug { "#$n ${machine.id} running command" }
+        logger.trace { "#$n ${machine.id} run: ${describe(cmd)}" }
         val start = System.nanoTime()
         val r =
             try {
