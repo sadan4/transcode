@@ -3,13 +3,19 @@ package zip.sadan.transcode.job
 import zip.sadan.transcode.Preset
 import zip.sadan.transcode.machine.ShellQuote
 
-/** What the status script saw in a worker job dir. [progressLines] is the tail of `progress.log`. */
+/** What the status script saw in a worker job dir. [progressLines] is the tail of `progress.log`, [stderrLines]
+ *  the tail of `stderr.log`. */
 sealed interface EncodeStatus {
     val progressLines: List<String>
+    val stderrLines: List<String>
 
-    data class Running(override val progressLines: List<String>) : EncodeStatus
-    data class Exited(val code: Int, override val progressLines: List<String>) : EncodeStatus
-    data class Gone(override val progressLines: List<String>) : EncodeStatus
+    data class Running(override val progressLines: List<String>, override val stderrLines: List<String> = emptyList()) : EncodeStatus
+    data class Exited(
+        val code: Int,
+        override val progressLines: List<String>,
+        override val stderrLines: List<String> = emptyList(),
+    ) : EncodeStatus
+    data class Gone(override val progressLines: List<String>, override val stderrLines: List<String> = emptyList()) : EncodeStatus
 }
 
 /**
@@ -20,6 +26,7 @@ sealed interface EncodeStatus {
  */
 object EncodeScripts {
     private const val STATUS = "STATUS:"
+    private const val STDERR = "E:"
     private const val PROGRESS_TAIL = 40
     private val SIGNALS = setOf("0", "TERM", "KILL")
 
@@ -52,7 +59,8 @@ object EncodeScripts {
     }
 
     /**
-     * Prints the last [PROGRESS_TAIL] lines of `progress.log` (if any), then one status line: `STATUS:EXIT:<code>`
+     * Prints the last [PROGRESS_TAIL] lines of `progress.log` (if any), the last [Job.MAX_LOG_LINES] lines of
+     * `stderr.log` (if any) each prefixed with `E:`, then one status line: `STATUS:EXIT:<code>`
      * if `exit.code` exists, else `STATUS:RUNNING` if [pid] is alive and is our encode (its command line contains
      * [jobDir]), else `STATUS:GONE`. Otherwise it re-checks `exit.code` after 1 s, because the wrapper reaps ffmpeg
      * just before it writes the exit code.
@@ -62,6 +70,7 @@ object EncodeScripts {
         return script(
             *ownedPid(jobDir, pid),
             "if [ -f \"\$d/progress.log\" ]; then tail -n $PROGRESS_TAIL -- \"\$d/progress.log\"; echo; fi",
+            "if [ -f \"\$d/stderr.log\" ]; then tail -n ${Job.MAX_LOG_LINES} -- \"\$d/stderr.log\" | sed 's/^/$STDERR/'; fi",
             "if [ -f \"\$d/exit.code\" ]; then $exited",
             "elif owned; then echo ${STATUS}RUNNING",
             "else sleep 1; if [ -f \"\$d/exit.code\" ]; then $exited; else echo ${STATUS}GONE; fi",
@@ -100,20 +109,21 @@ object EncodeScripts {
     /** Lines joined with newlines; no trimIndent, which could rewrite whitespace inside quoted values. */
     private fun script(vararg lines: String) = lines.joinToString("\n")
 
-    /** The last `STATUS:` line wins; other non-blank lines are progress. Throws [IllegalArgumentException] if no
+    /** The last `STATUS:` line wins; `E:` lines are stderr; other non-blank lines are progress. Throws [IllegalArgumentException] if no
      *  valid status line is present (treated like a failed poll by the runner). */
     fun parseStatus(output: String): EncodeStatus {
         val lines = output.lines().map { it.trimEnd('\r') }
         val status = lines.lastOrNull { it.startsWith(STATUS) }?.removePrefix(STATUS)
             ?: throw IllegalArgumentException("no status line in: ${output.takeLast(200)}")
-        val progress = lines.filter { it.isNotBlank() && !it.startsWith(STATUS) }
+        val stderr = lines.filter { it.startsWith(STDERR) }.map { it.removePrefix(STDERR) }
+        val progress = lines.filter { it.isNotBlank() && !it.startsWith(STATUS) && !it.startsWith(STDERR) }
         return when {
-            status == "RUNNING" -> EncodeStatus.Running(progress)
-            status == "GONE" -> EncodeStatus.Gone(progress)
+            status == "RUNNING" -> EncodeStatus.Running(progress, stderr)
+            status == "GONE" -> EncodeStatus.Gone(progress, stderr)
             status.startsWith("EXIT:") -> {
                 val code = status.removePrefix("EXIT:").trim().toIntOrNull()
                     ?: throw IllegalArgumentException("bad exit status: $status")
-                EncodeStatus.Exited(code, progress)
+                EncodeStatus.Exited(code, progress, stderr)
             }
             else -> throw IllegalArgumentException("unknown status: $status")
         }

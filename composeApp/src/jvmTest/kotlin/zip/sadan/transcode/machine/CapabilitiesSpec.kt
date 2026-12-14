@@ -3,6 +3,8 @@ package zip.sadan.transcode.machine
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CoroutineScope
@@ -60,6 +62,55 @@ class CapabilitiesSpec : FunSpec({
         caps.home.isNotEmpty() shouldBe true
         caps.cpus shouldBe Runtime.getRuntime().availableProcessors()
         caps.encoders shouldContain "libsvtav1"
+    }
+
+    test("parse reads tool probes; missingTools leaves out optional ones") {
+        val caps = Capabilities.parse("HOME=/h\nTOOL_nohup=1\nTOOL_vlc=0\nTOOL_setsid=0\nENCODERS\n")
+        caps.tools shouldBe mapOf("nohup" to true, "vlc" to false, "setsid" to false)
+        caps.missingTools shouldBe listOf("vlc")
+    }
+
+    test("script probes local-only tools locally and listing tools remotely") {
+        val local = Capabilities.script(MachineSettings(Machine.Local))
+        val remote = Capabilities.script(MachineSettings(Machine.Remote("h")))
+        (Capabilities.CORE_TOOLS + Capabilities.OPTIONAL_TOOLS).forEach {
+            local shouldContain "TOOL_$it="
+            remote shouldContain "TOOL_$it="
+        }
+        Capabilities.LOCAL_TOOLS.forEach {
+            local shouldContain "TOOL_$it="
+            remote shouldNotContain "TOOL_$it="
+        }
+        listOf("find", "awk", "du").forEach {
+            remote shouldContain "TOOL_$it="
+            local shouldNotContain "TOOL_$it="
+        }
+    }
+
+    test("script run locally finds every required shell tool") {
+        val r = runBlocking { LocalRunner().run(listOf("sh", "-c", Capabilities.script(MachineSettings(Machine.Local)))) }
+        val caps = Capabilities.parse(r.stdout)
+        caps.tools.keys shouldContainAll Capabilities.CORE_TOOLS + Capabilities.LOCAL_TOOLS
+        caps.missingTools.filter { it !in Capabilities.LOCAL_TOOLS } shouldBe emptyList()
+    }
+
+    test("remote script checks find plus awk with GNU find, du without") {
+        val r = runBlocking { LocalRunner().run(listOf("sh", "-c", Capabilities.script(MachineSettings(Machine.Remote("h"))))) }
+        val caps = Capabilities.parse(r.stdout)
+        caps.tools["find"] shouldBe true
+        caps.tools.containsKey(if (caps.gnuFind) "awk" else "du") shouldBe true
+        caps.tools.containsKey(if (caps.gnuFind) "du" else "awk") shouldBe false
+        caps.missingTools shouldBe emptyList()
+    }
+
+    test("rsyncUsable needs rsync on the remote and, when known, locally") {
+        val yes = Capabilities.parse("HOME=/h\nRSYNC=1\n")
+        val no = Capabilities.parse("HOME=/h\nRSYNC=0\n")
+        Capabilities.rsyncUsable(yes, yes) shouldBe true
+        Capabilities.rsyncUsable(null, yes) shouldBe true
+        Capabilities.rsyncUsable(no, yes) shouldBe false
+        Capabilities.rsyncUsable(yes, no) shouldBe false
+        Capabilities.rsyncUsable(yes, null) shouldBe false
     }
 
     test("freeBytes creates the directory and reports space") {

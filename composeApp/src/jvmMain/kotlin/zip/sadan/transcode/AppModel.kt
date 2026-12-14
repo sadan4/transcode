@@ -19,6 +19,7 @@ import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.fs.LocalFileLister
 import zip.sadan.transcode.fs.RemoteFileLister
 import zip.sadan.transcode.machine.AppPaths
+import zip.sadan.transcode.machine.Capabilities
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.machine.MachineService
@@ -41,7 +42,7 @@ class AppModel(
     val jobRunner = JobRunner(registry, settings, jobStore, machineService::capabilities)
     val transfer = Transfer(
         registry,
-        { machineService.capabilities(it)?.rsync == true },
+        { Capabilities.rsyncUsable(machineService.capabilities(Machine.Local), machineService.capabilities(it)) },
         { AppPaths.localCacheDir.resolve("hop").resolve(it).toString() },
     )
     private val streamServer = StreamServer(registry)

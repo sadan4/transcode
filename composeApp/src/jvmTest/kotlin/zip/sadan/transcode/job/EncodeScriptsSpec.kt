@@ -104,6 +104,20 @@ class EncodeScriptsSpec : FunSpec({
         s.progressLines.last() shouldBe "progress=continue"
     }
 
+    test("statusScript returns the stderr tail separately from progress") {
+        val dir = freshDir()
+        File(dir, "progress.log").writeText("frame=1\nprogress=continue\n")
+        File(dir, "stderr.log").writeText((1..250).joinToString("\n") { "warn $it" } + "\n")
+        File(dir, "exit.code").writeText("0\n")
+        val r = LocalRunner().run(listOf("sh", "-c", EncodeScripts.statusScript(dir.path, 1)))
+        val s = EncodeScripts.parseStatus(r.stdout)
+        s.shouldBeInstanceOf<EncodeStatus.Exited>()
+        s.progressLines shouldBe listOf("frame=1", "progress=continue")
+        s.stderrLines.size shouldBe Job.MAX_LOG_LINES
+        s.stderrLines.first() shouldBe "warn 51"
+        s.stderrLines.last() shouldBe "warn 250"
+    }
+
     test("launch fails when the command cannot start") {
         val dir = freshDir()
         val r = LocalRunner().run(listOf("sh", "-c", EncodeScripts.launchScript(File(dir, "missing").path, listOf("sleep", "1"))))

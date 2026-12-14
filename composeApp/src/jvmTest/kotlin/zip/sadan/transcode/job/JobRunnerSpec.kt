@@ -230,6 +230,7 @@ class JobRunnerSpec : FunSpec({
         input.exists() shouldBe true
         out.parentFile.listFiles()!!.filter { ".partial" in it.name }.shouldBeEmpty()
         e.seen.any { it.phase == JobState.Encoding && (it.fraction ?: 0.0) > 0.0 } shouldBe true
+        result.log.any { "Stream mapping" in it } shouldBe true
     }
 
     test("Review Focus 4: ffmpeg failure -> Failed with stderr tail, job dir gone, input kept") {

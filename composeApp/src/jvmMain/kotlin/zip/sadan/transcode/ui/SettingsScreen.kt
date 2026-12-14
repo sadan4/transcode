@@ -1,6 +1,11 @@
 package zip.sadan.transcode.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,9 +42,11 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import zip.sadan.transcode.AppModel
 import zip.sadan.transcode.Preset
+import zip.sadan.transcode.machine.Capabilities
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineStatus
 import zip.sadan.transcode.preset.PresetBuilder
@@ -170,7 +177,7 @@ private fun MachinesSection(model: AppModel) {
                         CommitField(ms.ffmpeg, "ffmpeg", Modifier.weight(1f), error = { if (it.isBlank()) "required" else null }) { v -> edit(recheck = true) { it.copy(ffmpeg = v) } }
                         CommitField(ms.ffprobe, "ffprobe", Modifier.weight(1f), error = { if (it.isBlank()) "required" else null }) { v -> edit(recheck = true) { it.copy(ffprobe = v) } }
                     }
-                    CapabilityRow(statuses[m.id]) { model.machineService.connect(m) }
+                    CapabilityRow(m, statuses[m.id]) { model.machineService.connect(m) }
                 }
             }
         }
@@ -205,34 +212,70 @@ private fun MachinesSection(model: AppModel) {
     }
 }
 
+/** Chips wrap onto more lines rather than pushing Re-check off the card. Tools with a fallback show as
+ *  optional; the plain shell tools collapse into one chip while all are present. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CapabilityRow(status: MachineStatus?, onRecheck: () -> Unit) {
+private fun CapabilityRow(machine: Machine, status: MachineStatus?, onRecheck: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        when (status) {
-            is MachineStatus.Online -> {
-                val c = status.caps
-                Chip("ffmpeg", c.ffmpeg)
-                Chip("ffprobe", c.ffprobe)
-                Chip("rsync", c.rsync)
-                Chip("GNU find", c.gnuFind)
-                Chip("svtav1", "libsvtav1" in c.encoders)
+        Box(Modifier.weight(1f)) {
+            when (status) {
+                is MachineStatus.Online -> {
+                    val c = status.caps
+                    val named = Capabilities.LOCAL_TOOLS + Capabilities.OPTIONAL_TOOLS
+                    val shell = c.tools.keys.filter { it !in named }
+                    val missingShell = c.missingTools.filter { it in shell }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Chip("ffmpeg", c.ffmpeg)
+                        Chip("ffprobe", c.ffprobe)
+                        Chip("svtav1", "libsvtav1" in c.encoders)
+                        val rsyncTip = "missing or older than 3.1 (no --info=progress2): transfers use scp"
+                        Chip("rsync", c.rsync, optional = true, tip = rsyncTip.takeUnless { c.rsync })
+                        if (machine is Machine.Remote) {
+                            val findTip = "listing uses POSIX find; recursive listing skips symlinks"
+                            Chip("GNU find", c.gnuFind, optional = true, tip = findTip.takeUnless { c.gnuFind })
+                        }
+                        Capabilities.LOCAL_TOOLS.filter { it in c.tools }.forEach { Chip(it, c.tools.getValue(it)) }
+                        c.tools["setsid"]?.let { ok -> Chip("setsid", ok, optional = true, tip = "encodes start under nohup alone".takeUnless { ok }) }
+                        Chip("nproc", c.cpus != null, optional = true, tip = "CPU count unknown".takeIf { c.cpus == null })
+                        if (missingShell.isEmpty()) Chip("shell tools", true, tip = shell.sorted().joinToString(", "))
+                        else missingShell.forEach { Chip(it, false) }
+                    }
+                }
+                MachineStatus.Connecting -> Text("Checking…")
+                is MachineStatus.Offline -> Text(status.error, color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                else -> Text("Not checked")
             }
-            MachineStatus.Connecting -> Text("Checking…")
-            is MachineStatus.Offline -> Text(status.error, color = MaterialTheme.colorScheme.error, maxLines = 2, modifier = Modifier.weight(1f, fill = false))
-            else -> Text("Not checked")
         }
         OutlinedButton(onClick = onRecheck, enabled = status != MachineStatus.Connecting) { Text("Re-check") }
     }
 }
 
+/** [optional]: a missing tool has a fallback, so it shows muted rather than as an error. [tip] shows on hover. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun Chip(label: String, ok: Boolean) {
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = if (ok) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
-    ) {
-        Text("$label ${if (ok) "✓" else "✗"}", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+internal fun Chip(label: String, ok: Boolean, optional: Boolean = false, tip: String? = null) {
+    val chip = @Composable {
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = when {
+                ok -> MaterialTheme.colorScheme.secondaryContainer
+                optional -> MaterialTheme.colorScheme.surfaceVariant
+                else -> MaterialTheme.colorScheme.errorContainer
+            },
+        ) {
+            Text(
+                "$label ${if (ok) "✓" else if (optional) "–" else "✗"}",
+                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+            )
+        }
     }
+    if (tip == null) chip()
+    else TooltipArea(tooltip = {
+        Surface(shape = MaterialTheme.shapes.small, tonalElevation = 4.dp) { Text(tip, Modifier.padding(8.dp)) }
+    }) { chip() }
 }
 
 @Composable

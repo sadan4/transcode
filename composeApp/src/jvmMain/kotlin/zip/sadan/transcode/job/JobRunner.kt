@@ -51,7 +51,7 @@ class JobRunner(
     private val hopDirFor: (jobId: String) -> String = { AppPaths.localCacheDir.resolve("hop").resolve(it).toString() },
     private val runnerFor: (Machine) -> CommandRunner = registry::runner,
     private val ffprobe: Ffprobe = Ffprobe(registry, settings),
-    private val transfer: Transfer = Transfer(registry, { capabilities(it)?.rsync == true }, hopDirFor),
+    private val transfer: Transfer = Transfer(registry, { Capabilities.rsyncUsable(capabilities(Machine.Local), capabilities(it)) }, hopDirFor),
     private val pollIntervalMs: Long = 2_000,
     private val maxBackoffMs: Long = 30_000,
     /** First wait between stage-out attempts; doubles, capped at [maxBackoffMs]. */
@@ -247,6 +247,7 @@ class JobRunner(
             status.progressLines.mapNotNull(parser::feed).lastOrNull()?.let { p ->
                 last = JobProgress(JobState.Encoding, p.fraction(duration), p.fps, p.speed, p.etaSeconds(duration))
             }
+            if (status.stderrLines != t.job.log) t.save(t.job.withLog(status.stderrLines))
             onProgress(last)
             when (status) {
                 is EncodeStatus.Running -> delay(pollIntervalMs)
