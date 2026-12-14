@@ -247,6 +247,17 @@
   }
  },
  "https://repo.maven.apache.org/maven2": {
+  "ch/qos/logback#logback-classic/1.6.8": {
+   "jar": "sha256-P7Yjo90gvMAHkGFhZaDVO0Czp0B9eOVtmFrTp70dLvA=",
+   "pom": "sha256-kjEQB5Hown8WkEQmPmfEgrjnuogWMXmojlu8MKf847E="
+  },
+  "ch/qos/logback#logback-core/1.6.8": {
+   "jar": "sha256-3FmnMsP8tguaXfAcRZpwX8z32+O0hYJnJl/8cnBmhfo=",
+   "pom": "sha256-r+vpSYb9GVhYst4lMDwpaqp5maJIll8fh45AFJfTu90="
+  },
+  "ch/qos/logback#logback-parent/1.6.8": {
+   "pom": "sha256-HKtphCHbcBJ/f0Nm44/wv9DHOV2K4Ip4KikaUWGlMtI="
+  },
   "com/google/code/gson#gson-parent/2.11.0": {
    "pom": "sha256-issfO3Km8CaRasBzW62aqwKT1Sftt7NlMn3vE6k2e3o="
   },
@@ -267,6 +278,11 @@
   "io/github/java-diff-utils#java-diff-utils/4.18": {
    "jar": "sha256-og2PU4oSVN3kk3DMBkZq/3336MvHXRB34U9clR0vi/o=",
    "pom": "sha256-nH0jrhDnlzIBKCS1w90O5KywgUkTctn6WwuRM2C1S/c="
+  },
+  "io/github/oshai#kotlin-logging-jvm/8.0.7": {
+   "jar": "sha256-Eug+okTIppdPBF4FkavzfOMMc10PmRnx0kBF7tz4/vQ=",
+   "module": "sha256-l7UnO9geWVaqS7PJiWpPGU2m2T92nylZyzJI/r4EHvE=",
+   "pom": "sha256-/tqCInmQ7AqZdZZs/j5RA1DnyVNwokZbTWsKrwLwrDM="
   },
   "org/jetbrains#annotations/13.0": {
    "jar": "sha256-rOKhDcji1f00kl7KwD5JiLLA+FFlDJS4zvSbob0RFHg=",
@@ -763,6 +779,16 @@
    "jar": "sha256-H61ua+dVd4Hk0zcp1Jrhzcj92m/kd7sMxozjUer9+6s=",
    "module": "sha256-0wfKd6VOGKwe8artTlu+AUvS9J8p4dL4E+R8J4KDGVs=",
    "pom": "sha256-zauSmjuVIR9D0gkMXi0N/oRllg43i8MrNYQdqzJEM6Y="
+  },
+  "org/slf4j#slf4j-api/2.0.19": {
+   "jar": "sha256-6R/21yBgnnoZT/51jD7VyE55hheuB7Cg9qT+IpdBtLs=",
+   "pom": "sha256-sEpIQ+qimWaAfMlQip8lE/pWPQ0HlMsO3WqNLI9GINA="
+  },
+  "org/slf4j#slf4j-bom/2.0.19": {
+   "pom": "sha256-4UqasYD2AkfzR942m3pEzNWR0MR/TZa8ZEBWxPg7UaA="
+  },
+  "org/slf4j#slf4j-parent/2.0.19": {
+   "pom": "sha256-RSgx75b76+ZNhV3VyY7GCG10eKnlaEIsg0PG2gCydQ0="
   }
  }
 }
