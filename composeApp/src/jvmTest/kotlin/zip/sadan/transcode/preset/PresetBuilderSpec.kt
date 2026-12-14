@@ -6,6 +6,9 @@ import io.kotest.matchers.maps.shouldContainKey
 import io.kotest.matchers.maps.shouldNotContainKey
 import io.kotest.matchers.shouldBe
 
+// libopus rejects side-channel layouts like 5.1(side); this remaps them to ones it accepts.
+private const val OPUS_LAYOUTS = "aformat=channel_layouts=mono|stereo|3.0|quad|5.0|5.1|6.1|7.1"
+
 class PresetBuilderSpec :
     FunSpec({
         val maps = listOf("-map", "0:V", "-map", "0:a?", "-map", "0:s?", "-map", "0:t?")
@@ -142,6 +145,8 @@ class PresetBuilderSpec :
                     "128k",
                     "-ac",
                     "2",
+                    "-filter:a",
+                    OPUS_LAYOUTS,
                     "-sn",
                     "-metadata",
                     "title=",
@@ -208,12 +213,16 @@ class PresetBuilderSpec :
                         "128k",
                         "-ac:a:1",
                         "2",
+                        "-filter:a:1",
+                        OPUS_LAYOUTS,
                         "-c:a:2",
                         "libopus",
                         "-b:a:2",
                         "128k",
                         "-ac:a:2",
                         "2",
+                        "-filter:a:2",
+                        OPUS_LAYOUTS,
                         "-c:s",
                         "copy",
                     )
@@ -229,6 +238,10 @@ class PresetBuilderSpec :
             val copyAll = maps + listOf("-c:v", "copy", "-c:a", "copy", "-c:s", "copy")
             b.toArgs(listOf("aac", null)) shouldBe copyAll
             b.toArgs() shouldBe copyAll
+        }
+
+        test("non-Opus audio encodes keep the source channel layout") {
+            PresetBuilder(audio = AudioCodec.AAC).toArgs().contains("-filter:a") shouldBe false
         }
 
         test("PCM matches every pcm_ variant") {

@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import zip.sadan.transcode.machine.CommandRunner.Companion.run
 import zip.sadan.transcode.store.MachineSettings
 import zip.sadan.transcode.store.SettingsStore
 

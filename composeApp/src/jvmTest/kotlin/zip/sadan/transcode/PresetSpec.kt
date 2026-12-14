@@ -68,4 +68,9 @@ class PresetSpec :
             p.argsFor(probe) shouldBe b.toArgs(listOf("flac", "aac"))
             Preset("x", listOf("-c:v", "copy")).argsFor(probe) shouldBe listOf("-c:v", "copy")
         }
+        test("builder preset regenerates args saved by an older version") {
+            val b = PresetBuilder(audio = AudioCodec.OPUS)
+            val stale = Preset("old", listOf("-c:a", "libopus"), b)
+            stale.argsFor(ProbeResult(ProbeFormat(), emptyList(), "{}")) shouldBe b.toArgs()
+        }
     })

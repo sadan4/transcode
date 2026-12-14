@@ -14,6 +14,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import zip.sadan.transcode.machine.Capabilities
+import zip.sadan.transcode.machine.CommandRunner.Companion.run
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry

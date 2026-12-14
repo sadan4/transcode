@@ -31,6 +31,7 @@ import zip.sadan.transcode.machine.Capabilities
 import zip.sadan.transcode.machine.Cmd
 import zip.sadan.transcode.machine.CommandResult
 import zip.sadan.transcode.machine.CommandRunner
+import zip.sadan.transcode.machine.CommandRunner.Companion.run
 import zip.sadan.transcode.machine.LocalRunner
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine

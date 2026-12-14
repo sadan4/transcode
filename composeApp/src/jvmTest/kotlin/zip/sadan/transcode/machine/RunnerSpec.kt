@@ -14,6 +14,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import zip.sadan.transcode.machine.CommandRunner.Companion.run
+import zip.sadan.transcode.machine.CommandRunner.Companion.start
 
 private val sshHost: String? = System.getenv("TRANSCODE_SSH_TEST_HOST")
 private val windowsHost: String? = System.getenv("TRANSCODE_SSH_WINDOWS_TEST_HOST")

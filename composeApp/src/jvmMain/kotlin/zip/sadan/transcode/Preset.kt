@@ -23,9 +23,11 @@ data class Preset(val name: String, val args: List<String>, val builder: PresetB
             .map { it.second }
             .toSet() + setOfNotNull(builder?.takeIf { it.audioPerFile }?.audio?.encoder)
 
-    /** The args to encode [probe]'s file with. */
+    /**
+     * The args to encode [probe]'s file with; rebuilt from [builder] so saved args can't go stale.
+     */
     fun argsFor(probe: ProbeResult): List<String> {
-        val b = builder?.takeIf { it.audioPerFile } ?: return args
+        val b = builder ?: return args
         return b.toArgs(probe.streams.filter { it.codecType == "audio" }.map { it.codecName })
     }
 

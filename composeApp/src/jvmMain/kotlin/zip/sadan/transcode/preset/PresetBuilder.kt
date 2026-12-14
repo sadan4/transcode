@@ -80,12 +80,14 @@ data class PresetBuilder(
                 addAll(listOf("-c:a:$i", audio.encoder))
                 audioBitrateK?.let { addAll(listOf("-b:a:$i", "${it}k")) }
                 if (stereoDownmix) addAll(listOf("-ac:a:$i", "2"))
+                audio.layoutFilter?.let { addAll(listOf("-filter:a:$i", it)) }
             }
         } else {
             addAll(listOf("-c:a", audio.encoder))
             if (audio != AudioCodec.COPY) {
                 audioBitrateK?.let { addAll(listOf("-b:a", "${it}k")) }
                 if (stereoDownmix) addAll(listOf("-ac", "2"))
+                audio.layoutFilter?.let { addAll(listOf("-filter:a", it)) }
             }
         }
 

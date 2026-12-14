@@ -4,6 +4,8 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.runBlocking
 import zip.sadan.transcode.log.Logging
+import zip.sadan.transcode.machine.CommandRunner.Companion.run
+import zip.sadan.transcode.machine.CommandRunner.Companion.start
 
 class LoggedRunnerSpec :
     FunSpec({

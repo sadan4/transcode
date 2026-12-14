@@ -3,6 +3,7 @@ package zip.sadan.transcode.job
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import zip.sadan.transcode.Preset
+import zip.sadan.transcode.job.Job.Companion.needsCopy
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 
