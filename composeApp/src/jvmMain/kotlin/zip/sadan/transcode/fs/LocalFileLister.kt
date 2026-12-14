@@ -1,9 +1,5 @@
 package zip.sadan.transcode.fs
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import zip.sadan.transcode.fs.FileLister.Companion.matching
-import zip.sadan.transcode.fs.FileLister.Companion.sortedForList
 import java.io.IOException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -11,6 +7,10 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import zip.sadan.transcode.fs.FileLister.Companion.matching
+import zip.sadan.transcode.fs.FileLister.Companion.sortedForList
 
 class LocalFileLister : FileLister {
     override suspend fun list(dir: String): List<FileEntry> =
@@ -60,7 +60,7 @@ class LocalFileLister : FileLister {
                     ): FileVisitResult {
                         if (
                             !attrs.isDirectory &&
-                            (!attrs.isSymbolicLink || Files.isRegularFile(file))
+                                (!attrs.isSymbolicLink || Files.isRegularFile(file))
                         ) {
                             val size =
                                 if (attrs.isSymbolicLink)

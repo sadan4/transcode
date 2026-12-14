@@ -6,8 +6,8 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldStartWith
 import io.kotest.matchers.types.shouldBeInstanceOf
 import java.io.File
-import zip.sadan.transcode.machine.LocalRunner
 import zip.sadan.transcode.machine.CommandRunner.Companion.run
+import zip.sadan.transcode.machine.LocalRunner
 
 class EncodeScriptsSpec :
     FunSpec({
