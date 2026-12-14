@@ -11,10 +11,9 @@ enum class QueueGroup(val label: String, val states: Set<JobState>) {
     /** Running a phase, so showing a progress bar. */
     InProgress("In progress", setOf(JobState.StagingIn, JobState.Encoding, JobState.StagingOut)),
     ReadyForReview("Ready for review", setOf(JobState.AwaitingReview)),
-    InQueue(
-        "In queue",
-        setOf(JobState.Queued, JobState.BlockedLowDisk, JobState.Staged, JobState.Encoded),
-    ),
+    /** Source copied onto the worker; waiting for an encode slot there. */
+    Downloaded("Downloaded, waiting to encode", setOf(JobState.Staged)),
+    InQueue("In queue", setOf(JobState.Queued, JobState.BlockedLowDisk, JobState.Encoded)),
     Stopped(
         "Failed, cancelled or interrupted",
         setOf(JobState.Failed, JobState.Cancelled, JobState.Interrupted),
@@ -26,9 +25,20 @@ enum class QueueGroup(val label: String, val states: Set<JobState>) {
 
         fun of(state: JobState): QueueGroup = entries.first { state in it.states }
 
-        /** [order] without duplicates, with any group it leaves out appended in default order. */
-        fun normalize(order: List<QueueGroup>): List<QueueGroup> =
-            order.distinct().let { it + (entries - it.toSet()) }
+        /**
+         * [order] without duplicates, with each group it leaves out placed just before the next
+         * group after it in default order (appended when there is none). An order saved before a
+         * group existed so gets the new group next to the group it was split from.
+         */
+        fun normalize(order: List<QueueGroup>): List<QueueGroup> {
+            val result = order.distinct().toMutableList()
+            for (g in entries.reversed()) {
+                if (g in result) continue
+                val next = entries.drop(g.ordinal + 1).firstOrNull { it in result }
+                result.add(next?.let { result.indexOf(it) } ?: result.size, g)
+            }
+            return result
+        }
 
         /**
          * [jobs] (in queue order) grouped by [order]; stable, so queue order holds within each

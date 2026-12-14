@@ -59,9 +59,14 @@ class SettingsSpec :
             s.defaultWorker shouldBe Machine.Remote("box")
             s.startupMachine shouldBe Machine.Local
         }
-        test("queue order defaults to in progress, review, queue and round trips") {
-            Settings().queueOrder.take(3) shouldBe
-                listOf(QueueGroup.InProgress, QueueGroup.ReadyForReview, QueueGroup.InQueue)
+        test("queue order defaults to in progress, review, downloaded, queue and round trips") {
+            Settings().queueOrder.take(4) shouldBe
+                listOf(
+                    QueueGroup.InProgress,
+                    QueueGroup.ReadyForReview,
+                    QueueGroup.Downloaded,
+                    QueueGroup.InQueue,
+                )
             val file = tmp().resolve("settings.json")
             val order = listOf(QueueGroup.InQueue, QueueGroup.Done)
             SettingsStore(file).update { it.copy(queueOrder = order) }

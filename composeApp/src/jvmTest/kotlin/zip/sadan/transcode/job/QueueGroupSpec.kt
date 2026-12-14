@@ -27,6 +27,8 @@ class QueueGroupSpec :
                 job("done", JobState.Accepted),
                 job("q2", JobState.BlockedLowDisk),
                 job("in", JobState.StagingIn),
+                job("staged", JobState.Staged),
+                job("encoded", JobState.Encoded),
             )
 
         test("every state belongs to exactly one group") {
@@ -37,34 +39,61 @@ class QueueGroupSpec :
             QueueGroup.InProgress.states shouldBe JobState.entries.filter { it.active }.toSet()
         }
 
-        test(
-            "default order: in progress, ready for review, in queue, then the rest; queue order kept within groups",
-        ) {
-            QueueGroup.sort(jobs, QueueGroup.DEFAULT_ORDER).map { it.id } shouldBe
-                listOf("enc", "in", "review", "q1", "q2", "failed", "done")
+        test("staged jobs (downloaded, waiting for an encode slot) get their own group") {
+            QueueGroup.of(JobState.Staged) shouldBe QueueGroup.Downloaded
+            QueueGroup.of(JobState.Encoded) shouldBe QueueGroup.InQueue
         }
 
-        test("custom order, with missing groups appended in default order and duplicates dropped") {
+        test(
+            "default order: in progress, ready for review, downloaded, in queue, then the rest; queue order kept within groups",
+        ) {
+            QueueGroup.sort(jobs, QueueGroup.DEFAULT_ORDER).map { it.id } shouldBe
+                listOf("enc", "in", "review", "staged", "q1", "q2", "encoded", "failed", "done")
+        }
+
+        test(
+            "custom order: a missing group goes before the next group after it in default order, duplicates dropped",
+        ) {
             val order = listOf(QueueGroup.Done, QueueGroup.InQueue, QueueGroup.Done)
             QueueGroup.normalize(order) shouldBe
                 listOf(
+                    QueueGroup.Stopped,
                     QueueGroup.Done,
+                    QueueGroup.InProgress,
+                    QueueGroup.ReadyForReview,
+                    QueueGroup.Downloaded,
+                    QueueGroup.InQueue,
+                )
+            QueueGroup.sort(jobs, order).map { it.id } shouldBe
+                listOf("failed", "done", "enc", "in", "review", "staged", "q1", "q2", "encoded")
+        }
+
+        test("an order saved before the downloaded group existed gets it just above in queue") {
+            val saved =
+                listOf(
                     QueueGroup.InQueue,
                     QueueGroup.InProgress,
                     QueueGroup.ReadyForReview,
                     QueueGroup.Stopped,
+                    QueueGroup.Done,
                 )
-            QueueGroup.sort(jobs, order).map { it.id } shouldBe
-                listOf("done", "q1", "q2", "enc", "in", "review", "failed")
+            QueueGroup.normalize(saved) shouldBe listOf(QueueGroup.Downloaded) + saved
+        }
+
+        test("a full order is kept as is") {
+            val order = QueueGroup.entries.reversed()
+            QueueGroup.normalize(order) shouldBe order
         }
 
         test("move deltas swap with the neighbour in the same group only") {
             val sorted = QueueGroup.sort(jobs, QueueGroup.DEFAULT_ORDER)
-            // q2 (store index 5) above q1 (store index 1).
+            // q2 (store index 5) above q1 (store index 1); encoded follows q2 in the same group.
             QueueGroup.moveDelta(jobs, sorted, "q2", -1) shouldBe -4
             QueueGroup.moveDelta(jobs, sorted, "q1", 1) shouldBe 4
             QueueGroup.moveDelta(jobs, sorted, "q1", -1) shouldBe null
-            QueueGroup.moveDelta(jobs, sorted, "q2", 1) shouldBe null
+            QueueGroup.moveDelta(jobs, sorted, "q2", 1) shouldBe 3
+            QueueGroup.moveDelta(jobs, sorted, "staged", 1) shouldBe null
+            QueueGroup.moveDelta(jobs, sorted, "staged", -1) shouldBe null
             QueueGroup.moveDelta(jobs, sorted, "done", 1) shouldBe null
             QueueGroup.moveDelta(jobs, sorted, "missing", 1) shouldBe null
         }
@@ -75,6 +104,6 @@ class QueueGroupSpec :
             val from = jobs.indexOfFirst { it.id == "q2" }
             val moved = jobs.toMutableList().apply { add(from + delta, removeAt(from)) }
             QueueGroup.sort(moved, QueueGroup.DEFAULT_ORDER).map { it.id } shouldBe
-                listOf("enc", "in", "review", "q2", "q1", "failed", "done")
+                listOf("enc", "in", "review", "staged", "q2", "q1", "encoded", "failed", "done")
         }
     })
