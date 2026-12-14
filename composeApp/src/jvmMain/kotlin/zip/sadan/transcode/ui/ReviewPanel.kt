@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -35,6 +36,8 @@ import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.probe.ProbeResult
 import zip.sadan.transcode.review.ReviewActions
 import zip.sadan.transcode.review.VerifyReport
+
+private val logger = KotlinLogging.logger {}
 
 private val WARNING = Color(0xFFFFB300)
 
@@ -72,6 +75,7 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                logger.warn(e) { "job ${job.id}: review action failed" }
                 error = e.message ?: e.toString()
             }
         }

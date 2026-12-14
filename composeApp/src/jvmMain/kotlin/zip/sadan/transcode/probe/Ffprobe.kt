@@ -1,11 +1,14 @@
 package zip.sadan.transcode.probe
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.machine.run
 import zip.sadan.transcode.store.SettingsStore
+
+private val logger = KotlinLogging.logger {}
 
 class Ffprobe(private val registry: MachineRegistry, private val settings: SettingsStore) {
     private data class Key(val machineId: String, val path: String, val size: Long, val mtime: Long)
@@ -44,6 +47,9 @@ class Ffprobe(private val registry: MachineRegistry, private val settings: Setti
                     .runner(location.machine)
                     .run(registry.commands(location.machine).exec(argv))
             if (!res.ok) {
+                logger.debug {
+                    "ffprobe of ${location.machine.id}:${location.path} failed: exit ${res.exitCode}"
+                }
                 Result.failure(
                     RuntimeException(res.stderr.trim().ifEmpty { "exit ${res.exitCode}" }),
                 )
@@ -55,6 +61,7 @@ class Ffprobe(private val registry: MachineRegistry, private val settings: Setti
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            logger.warn(e) { "ffprobe of ${location.machine.id}:${location.path} failed" }
             Result.failure(e)
         }
     }

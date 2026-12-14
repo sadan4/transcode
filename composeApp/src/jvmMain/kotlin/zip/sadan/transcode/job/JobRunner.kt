@@ -1,5 +1,6 @@
 package zip.sadan.transcode.job
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,8 @@ import zip.sadan.transcode.machine.run
 import zip.sadan.transcode.probe.Ffprobe
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
+
+private val logger = KotlinLogging.logger {}
 
 interface JobExecutor {
     /**
@@ -173,6 +176,7 @@ class JobRunner(
             withContext(NonCancellable) { onCancelled(t, userCancelled()) }
             throw e
         } catch (e: LaunchAbandoned) {
+            logger.warn(e) { "job ${t.job.id}: launch abandoned, pid ${e.pid}" }
             withContext(NonCancellable) {
                 t.save(
                     t.job.copy(
@@ -185,6 +189,7 @@ class JobRunner(
                 )
             }
         } catch (e: Exception) {
+            logger.warn(e) { "job ${t.job.id} (${t.job.source}) failed after encoded=$encoded" }
             when {
                 encoded ->
                     keepForRetry(t, "stage out failed (encode kept, will retry): ${e.message ?: e}")
@@ -312,6 +317,7 @@ class JobRunner(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            logger.debug(e) { "size of $path on ${machine.id} unreadable" }
             null
         }
 
@@ -387,6 +393,7 @@ class JobRunner(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    logger.debug(e) { "job ${job.id}: status poll of pid $pid failed" }
                     null
                 }
             if (status == null) {
@@ -446,8 +453,12 @@ class JobRunner(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Blocked) {
+                logger.info { "job ${t.job.id}: stage out blocked: ${e.message}" }
                 return keepForRetry(t, e.message)
             } catch (e: Exception) {
+                logger.warn(e) {
+                    "job ${t.job.id}: stage out attempt $attempt of $STAGE_OUT_ATTEMPTS failed"
+                }
                 if (attempt >= STAGE_OUT_ATTEMPTS)
                     return keepForRetry(
                         t,
@@ -833,6 +844,7 @@ class JobRunner(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                logger.debug(e) { "${machine.id} unreachable" }
                 throw Unreachable(machine, e.message ?: e.toString())
             }
         if (machine is Machine.Remote && r.exitCode == SSH_FAILURE)

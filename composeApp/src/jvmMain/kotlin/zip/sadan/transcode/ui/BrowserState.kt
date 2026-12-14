@@ -1,6 +1,7 @@
 package zip.sadan.transcode.ui
 
 import androidx.compose.ui.state.ToggleableState
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +16,8 @@ import zip.sadan.transcode.fs.FileLister
 import zip.sadan.transcode.fs.PosixPath
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.store.Settings
+
+private val logger = KotlinLogging.logger {}
 
 class BrowserState(
     val machine: Machine,
@@ -145,6 +148,7 @@ class BrowserState(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                logger.warn(e) { "${machine.id}: cannot list $dir" }
                 rawEntries.value = emptyList()
                 errorState.value = e.message ?: e.toString()
             }
@@ -257,6 +261,7 @@ class BrowserState(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
+            logger.warn(e) { "${machine.id}: cannot select files under $dir" }
             errorState.value = e.message ?: e.toString()
         } finally {
             busyState.value = false
@@ -340,7 +345,8 @@ class BrowserState(
                         sizePermits.withPermit { lister.dirSize(d) }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        logger.debug(e) { "${machine.id}: cannot size $d" }
                         null
                     }
                 dirSizesState.update { it + (d to size) }

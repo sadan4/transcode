@@ -1,5 +1,6 @@
 package zip.sadan.transcode.store
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -13,6 +14,8 @@ import zip.sadan.transcode.Preset
 import zip.sadan.transcode.job.QueueGroup
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.RemoteOs
+
+private val logger = KotlinLogging.logger {}
 
 @Serializable
 data class MachineSettings(
@@ -89,6 +92,7 @@ class SettingsStore(private val file: Path) {
             json.decodeFromString<Settings>(file.readText())
         } catch (e: Exception) {
             val bad = file.resolveSibling(file.fileName.toString() + ".bad")
+            logger.error(e) { "cannot read $file; moving it to $bad and using defaults" }
             Files.move(file, bad, StandardCopyOption.REPLACE_EXISTING)
             Settings()
         }

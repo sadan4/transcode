@@ -15,6 +15,7 @@ kotlin {
     jvm {
         testRuns["test"].executionTask.configure {
             useJUnitPlatform()
+            systemProperty("kotlin-logging.logStartupMessage", "false")
             testLogging {
                 events("started", "passed", "skipped", "failed")
                 exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
@@ -30,6 +31,8 @@ kotlin {
             implementation(libs.kotlinx.coroutinesSwing)
             implementation(libs.kotlinx.serializationJson)
             implementation(libs.jbr.api)
+            implementation(libs.kotlin.logging)
+            implementation(libs.logback.classic)
         }
         jvmTest.dependencies {
             implementation(libs.kotest.runnerJunit5)
@@ -42,6 +45,7 @@ kotlin {
 compose.desktop {
     application {
         mainClass = "zip.sadan.transcode.MainKt"
+        jvmArgs += "-Dkotlin-logging.logStartupMessage=false"
 
         nativeDistributions {
             packageName = "transcode"

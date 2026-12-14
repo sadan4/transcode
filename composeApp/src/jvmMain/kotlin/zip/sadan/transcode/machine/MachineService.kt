@@ -1,5 +1,6 @@
 package zip.sadan.transcode.machine
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.io.path.exists
@@ -18,6 +19,8 @@ import zip.sadan.transcode.store.OsOverride
 import zip.sadan.transcode.store.Settings
 import zip.sadan.transcode.store.SettingsStore
 
+private val logger = KotlinLogging.logger {}
+
 class MachineService(
     private val registry: MachineRegistry,
     private val settings: SettingsStore,
@@ -29,6 +32,7 @@ class MachineService(
         try {
             if (sshConfig.exists()) SshConfigParser.hosts(sshConfig.readText()) else emptyList()
         } catch (e: java.io.IOException) {
+            logger.warn(e) { "cannot read $sshConfig" }
             emptyList()
         }
 
@@ -86,6 +90,7 @@ class MachineService(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    logger.warn(e) { "${machine.id}: connect failed" }
                     MachineStatus.Offline(e.message ?: e.toString())
                 }
             statusState.update { it + (machine.id to result) }

@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -59,6 +60,8 @@ import zip.sadan.transcode.job.QueueEta
 import zip.sadan.transcode.job.QueueGroup
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.review.VerifyReport
+
+private val logger = KotlinLogging.logger {}
 
 private val AMBER = Color(0xFFFFB300)
 private val REORDERABLE =
@@ -219,6 +222,7 @@ private fun BulkAcceptDialog(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    logger.warn(e) { "job ${j.id}: verify report failed" }
                     Result.failure(e)
                 }
             reports = reports + (j.id to r)

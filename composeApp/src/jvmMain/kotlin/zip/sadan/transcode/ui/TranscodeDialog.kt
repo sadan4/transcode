@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import zip.sadan.transcode.AppModel
@@ -39,6 +40,8 @@ import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineStatus
 import zip.sadan.transcode.probe.ProbeResult
 import zip.sadan.transcode.store.Settings
+
+private val logger = KotlinLogging.logger {}
 
 /** How many selected files are probed for the "What to expect" notes. */
 private const val PROBE_SAMPLE = 8
@@ -63,11 +66,26 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            logger.warn(e) { "existence check on ${form.source.id} failed for $outputs" }
             checkError = "Could not check existing files: ${e.message}"
         }
     }
-    val plan: List<PlannedOutput> =
-        form.plan(existing.orEmpty(), remember(queued) { model.queuedOutputs() })
+    val queuedOutputs = remember(queued) { model.queuedOutputs() }
+    val plan: List<PlannedOutput> = form.plan(existing.orEmpty(), queuedOutputs)
+    val conflicts = plan.filter { it.conflict != null }
+    LaunchedEffect(existing, conflicts) {
+        // Until the check is done every path counts as missing, so a conflict then is not final.
+        val found = existing ?: return@LaunchedEffect
+        conflicts.forEach { p ->
+            logger.info {
+                "transcode plan conflict \"${p.conflict}\" on ${form.source.id}:" +
+                    "\n  input:  ${p.input}" +
+                    "\n  output: ${p.output} (exists=${p.output in found}, " +
+                    "queued=${p.output in queuedOutputs})" +
+                    "\n  target: ${p.target} (exists=${p.target in found})"
+            }
+        }
+    }
     // Probed inputs by path, filled in as each probe finishes; failures are left out.
     var probes by remember { mutableStateOf<Map<String, ProbeResult>>(emptyMap()) }
     var probing by remember { mutableStateOf(true) }

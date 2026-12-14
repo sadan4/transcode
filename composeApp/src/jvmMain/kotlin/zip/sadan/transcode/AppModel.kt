@@ -1,5 +1,6 @@
 package zip.sadan.transcode
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.Path
@@ -32,6 +33,8 @@ import zip.sadan.transcode.review.StreamServer
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
 import zip.sadan.transcode.ui.BrowserState
+
+private val logger = KotlinLogging.logger {}
 
 class AppModel(
     private val scope: CoroutineScope,
@@ -167,7 +170,13 @@ class AppModel(
         if (paths.isEmpty()) return emptySet()
         val r = registry.runner(machine).run(registry.commands(machine).existingPaths(paths))
         check(r.ok) { r.stderr.trim().ifEmpty { "existence check exited with ${r.exitCode}" } }
-        return r.stdout.split('\u0000').filter { it.isNotEmpty() }.toSet()
+        val found = r.stdout.split('\u0000').filter { it.isNotEmpty() }.toSet()
+        logger.debug {
+            "existence check on ${machine.id}: ${found.size} of ${paths.size} exist" +
+                found.joinToString("") { "\n  exists: $it" } +
+                (found - paths.toSet()).joinToString("") { "\n  NOT ASKED FOR: $it" }
+        }
+        return found
     }
 
     private val browsers = ConcurrentHashMap<String, BrowserState>()

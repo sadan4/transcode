@@ -21,18 +21,34 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.awt.Dimension
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import zip.sadan.transcode.log.Logging
+import zip.sadan.transcode.machine.AppPaths
 import zip.sadan.transcode.ui.App
 import zip.sadan.transcode.ui.WindowFrame
 
+private val logger = KotlinLogging.logger {}
+
 private const val SHUTDOWN_TIMEOUT_MS = 15_000L
 
-fun main() = application {
-    val model = remember { AppModel(CoroutineScope(SupervisorJob() + Dispatchers.Default)) }
+fun main() {
+    Logging.installUncaughtHandler()
+    logger.info {
+        "transcode starting (java ${System.getProperty("java.version")}, " +
+            "${System.getProperty("os.name")}); log folder ${AppPaths.logDir}"
+    }
+    app()
+}
+
+private fun app() = application {
+    val model = remember {
+        AppModel(CoroutineScope(SupervisorJob() + Dispatchers.Default + Logging.coroutineHandler))
+    }
     val uiScope = rememberCoroutineScope()
     var confirmClose by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }

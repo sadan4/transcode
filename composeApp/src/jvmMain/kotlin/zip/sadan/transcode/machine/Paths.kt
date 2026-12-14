@@ -18,6 +18,13 @@ object AppPaths {
         get() =
             (env("XDG_CACHE_HOME")?.let(Path::of) ?: home.resolve(".cache")).resolve("transcode")
 
+    /** Rotated log files; see `logback.xml`. */
+    val logDir: Path
+        get() =
+            (env("XDG_STATE_HOME")?.let(Path::of) ?: home.resolve(".local/state"))
+                .resolve("transcode")
+                .resolve("logs")
+
     val controlDir: Path by lazy {
         val dir =
             env("XDG_RUNTIME_DIR")?.let { Path.of(it).resolve("transcode") }

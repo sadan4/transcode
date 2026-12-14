@@ -1,5 +1,6 @@
 package zip.sadan.transcode.review
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
@@ -20,6 +21,8 @@ import zip.sadan.transcode.machine.run
 import zip.sadan.transcode.probe.Ffprobe
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
+
+private val logger = KotlinLogging.logger {}
 
 /** The only place an original is deleted. */
 class ReviewActions(
@@ -161,6 +164,7 @@ class ReviewActions(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            logger.warn(e) { "job ${job.id}: auto-accept failed; left for manual review" }
             // The job stays AwaitingReview for manual review.
         }
     }
@@ -193,6 +197,7 @@ class ReviewActions(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            logger.debug(e) { "job ${current.id}: cannot remove empty temp dir" }
             // A leftover empty dir is harmless.
         }
     }
@@ -251,6 +256,7 @@ class ReviewActions(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    logger.warn(e) { "job $id: review action failed" }
                     Result.failure(e)
                 }
             }

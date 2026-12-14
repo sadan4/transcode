@@ -46,4 +46,15 @@ object PowerShell {
 
     fun cmd(script: String): Cmd =
         Cmd(ARGV, Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_8)))
+
+    /** The script a [cmd] made by [PowerShell.cmd] carries; null for any other command. */
+    fun script(cmd: Cmd): String? {
+        if (cmd.argv != ARGV) return null
+        val stdin = cmd.stdin ?: return null
+        return try {
+            String(Base64.getDecoder().decode(stdin), Charsets.UTF_8)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
 }

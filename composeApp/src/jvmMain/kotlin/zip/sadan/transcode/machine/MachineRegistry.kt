@@ -4,14 +4,17 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
 class MachineRegistry(val controlDir: Path) {
-    private val local = LocalRunner()
-    private val ssh = ConcurrentHashMap<String, SshRunner>()
+    private val local = LoggedRunner(LocalRunner())
+    private val ssh = ConcurrentHashMap<String, CommandRunner>()
     private val oses = ConcurrentHashMap<String, RemoteOs>()
 
     fun runner(machine: Machine): CommandRunner =
         when (machine) {
             Machine.Local -> local
-            is Machine.Remote -> ssh.computeIfAbsent(machine.alias) { SshRunner(it, controlDir) }
+            is Machine.Remote ->
+                ssh.computeIfAbsent(machine.alias) {
+                    LoggedRunner(SshRunner(it, controlDir))
+                }
         }
 
     /** The commands for [machine]'s OS, as last set by [setOs]; POSIX until then. */

@@ -1,8 +1,11 @@
 package zip.sadan.transcode.ui
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import zip.sadan.transcode.fs.FileLister
 import zip.sadan.transcode.fs.PosixPath
+
+private val logger = KotlinLogging.logger {}
 
 /** Completes the last segment of a typed path to a folder listed by [lister]. */
 class FolderCompleter(
@@ -42,7 +45,8 @@ class FolderCompleter(
                     lister.list(dir).filter { it.isDir }.map { it.name }.also { cache = dir to it }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    logger.debug(e) { "completion: cannot list $dir" }
                     return null
                 }
         val hidden = showHidden || query.startsWith(".")

@@ -1,5 +1,6 @@
 package zip.sadan.transcode.store
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -11,6 +12,8 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobState
+
+private val logger = KotlinLogging.logger {}
 
 class JobStore(private val file: Path) {
     private val json = Json {
@@ -57,6 +60,7 @@ class JobStore(private val file: Path) {
             json.decodeFromString(serializer, file.readText()).map(::recover)
         } catch (e: Exception) {
             val bad = file.resolveSibling(file.fileName.toString() + ".bad")
+            logger.error(e) { "cannot read $file; moving it to $bad and starting empty" }
             Files.move(file, bad, StandardCopyOption.REPLACE_EXISTING)
             emptyList()
         }

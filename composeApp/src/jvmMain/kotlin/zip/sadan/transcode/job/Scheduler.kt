@@ -1,5 +1,6 @@
 package zip.sadan.transcode.job
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,8 @@ import zip.sadan.transcode.Preset
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * Starts each job's next [Phase] on its worker, in queue order. Per worker, encodes hold one of
@@ -687,6 +690,7 @@ class Scheduler(
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
+                                logger.debug(e) { "job ${job.id}: work estimate failed" }
                                 null
                             }
                         (probed ?: Work(null, job.inputSize)).also {
@@ -980,8 +984,7 @@ class Scheduler(
     }
 
     private fun report(what: String, e: Exception) {
-        System.err.println("Scheduler: $what failed: $e")
-        e.printStackTrace()
+        logger.error(e) { "$what failed" }
     }
 
     private suspend fun freeBytesResult(worker: Machine): Result<Long?> =

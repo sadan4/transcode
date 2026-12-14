@@ -1,0 +1,12 @@
+<configuration>
+    <!-- Tests never write to the user's log folder. -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <target>System.err</target>
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} %-5level %logger{20} - %msg%n</pattern>
+        </encoder>
+    </appender>
+    <root level="${TRANSCODE_LOG_LEVEL:-WARN}">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>

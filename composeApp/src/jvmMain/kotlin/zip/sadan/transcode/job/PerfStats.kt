@@ -1,5 +1,6 @@
 package zip.sadan.transcode.job
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -11,6 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import zip.sadan.transcode.machine.Machine
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * Measured encode throughput of one machine for one preset: [pixelRate] in pixel-seconds of source
@@ -163,7 +166,7 @@ class PerfStats(private val file: Path) : PerfRecorder {
         try {
             write(next)
         } catch (e: Exception) {
-            System.err.println("PerfStats: cannot write $file: $e")
+            logger.warn(e) { "cannot write $file" }
         }
         state.value = next
     }
@@ -173,13 +176,16 @@ class PerfStats(private val file: Path) : PerfRecorder {
         return try {
             json.decodeFromString<PerfData>(file.readText())
         } catch (e: Exception) {
+            logger.error(e) { "cannot read $file; moving it aside to .bad" }
             try {
                 Files.move(
                     file,
                     file.resolveSibling(file.fileName.toString() + ".bad"),
                     StandardCopyOption.REPLACE_EXISTING,
                 )
-            } catch (_: Exception) {}
+            } catch (e2: Exception) {
+                logger.warn(e2) { "cannot move $file aside" }
+            }
             PerfData()
         }
     }
