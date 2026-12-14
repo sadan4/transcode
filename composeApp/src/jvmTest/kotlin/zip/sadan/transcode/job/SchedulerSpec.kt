@@ -1,6 +1,7 @@
 package zip.sadan.transcode.job
 
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
@@ -32,11 +33,12 @@ import java.util.concurrent.CopyOnWriteArrayList
 private val REMOTE = Machine.Remote("box")
 
 /**
- * Stands in for [JobRunner]: each execute suspends until the test calls [finish] for that job, and persists state
- * the way the real executor does (StagingIn on start, the result on return, Cancelled/Queued on cancellation).
+ * Stands in for [JobRunner]: each execute runs the job's next phase and suspends until the test calls [finish] for
+ * that job. It persists state the way the real executor does: the phase's active state on start, the result on
+ * return, Cancelled on a user cancel and the state it started from on any other cancel.
  */
 private class FakeExecutor(private val store: JobStore) : JobExecutor {
-    data class Call(val id: String, val worker: Machine, val atMs: Long)
+    data class Call(val id: String, val worker: Machine, val phase: Phase, val atMs: Long)
 
     val calls = CopyOnWriteArrayList<Call>()
     val cleaned = CopyOnWriteArrayList<String>()
@@ -45,10 +47,17 @@ private class FakeExecutor(private val store: JobStore) : JobExecutor {
     @Volatile var cancelGate: CompletableDeferred<Unit>? = null
     val cancelSeen = ConcurrentHashMap<String, Boolean>()
     private val gates = ConcurrentHashMap<String, CompletableDeferred<Job>>()
-    private val active = HashMap<Machine, Int>()
-    private val maxActive = HashMap<Machine, Int>()
+    /** Running calls per (worker, holds a transfer slot), and the most seen at once. */
+    private val active = HashMap<Pair<Machine, Boolean>, Int>()
+    private val maxActive = HashMap<Pair<Machine, Boolean>, Int>()
 
-    fun maxConcurrent(m: Machine): Int = synchronized(this) { maxActive[m] ?: 0 }
+    /** Most encodes seen at once on [m]. */
+    fun maxConcurrent(m: Machine): Int = synchronized(this) { maxActive[m to false] ?: 0 }
+
+    /** Most cross-machine copies seen at once on [m]. */
+    fun maxTransfers(m: Machine): Int = synchronized(this) { maxActive[m to true] ?: 0 }
+
+    fun phases(): List<Pair<String, Phase>> = calls.map { it.id to it.phase }
 
     fun started(): List<String> = calls.map { it.id }
 
@@ -60,14 +69,21 @@ private class FakeExecutor(private val store: JobStore) : JobExecutor {
 
     override suspend fun execute(job: Job, onProgress: (JobProgress) -> Unit, userCancelled: () -> Boolean): Job {
         val gate = CompletableDeferred<Job>()
+        val phase = requireNotNull(job.nextPhase()) { "${job.id} in ${job.state} has no phase" }
+        val key = job.worker to job.usesTransferSlot(phase)
         synchronized(this) {
-            val n = (active[job.worker] ?: 0) + 1
-            active[job.worker] = n
-            maxActive[job.worker] = maxOf(maxActive[job.worker] ?: 0, n)
+            val n = (active[key] ?: 0) + 1
+            active[key] = n
+            maxActive[key] = maxOf(maxActive[key] ?: 0, n)
         }
-        calls += Call(job.id, job.worker, System.currentTimeMillis())
-        if (!(job.state == JobState.Encoding && job.encodePid != null)) store.upsert(job.copy(state = JobState.StagingIn))
-        onProgress(JobProgress(JobState.StagingIn, null, null, null, null))
+        calls += Call(job.id, job.worker, phase, System.currentTimeMillis())
+        val running = when (phase) {
+            Phase.StageIn -> JobState.StagingIn
+            Phase.Encode -> JobState.Encoding
+            Phase.StageOut -> JobState.StagingOut
+        }
+        if (job.state != running) store.upsert(job.copy(state = running))
+        onProgress(JobProgress(running, null, null, null, null))
         gates[job.id] = gate
         try {
             return gate.await().also(store::upsert)
@@ -75,11 +91,11 @@ private class FakeExecutor(private val store: JobStore) : JobExecutor {
             val user = userCancelled()
             cancelSeen[job.id] = user
             cancelGate?.let { g -> withContext(NonCancellable) { g.await() } }
-            store.upsert(store.get(job.id)!!.copy(state = if (user) JobState.Cancelled else JobState.Queued))
+            store.upsert(store.get(job.id)!!.copy(state = if (user) JobState.Cancelled else job.state))
             throw e
         } finally {
             gates.remove(job.id, gate)
-            synchronized(this) { active[job.worker] = active[job.worker]!! - 1 }
+            synchronized(this) { active[key] = active[key]!! - 1 }
         }
     }
 
@@ -97,9 +113,16 @@ private suspend fun until(timeoutMs: Long = 5_000, cond: () -> Boolean) {
     withTimeout(timeoutMs) { while (!cond()) delay(10) }
 }
 
-private fun job(id: String, worker: Machine = Machine.Local, state: JobState = JobState.Queued, inputSize: Long = 0) = Job(
+/** [source] defaults to the worker: no copies. A job pulled from a server is `job("a", Machine.Local, source = REMOTE)`. */
+private fun job(
+    id: String,
+    worker: Machine = Machine.Local,
+    state: JobState = JobState.Queued,
+    inputSize: Long = 0,
+    source: Machine = worker,
+) = Job(
     id = id,
-    source = Location(Machine.Local, "/media/$id.mkv"),
+    source = Location(source, "/media/$id.mkv"),
     worker = worker,
     preset = Preset.DEFAULT,
     output = Location(Machine.Local, "/media/av1/$id.mkv"),
@@ -112,6 +135,8 @@ private class Harness(
     localMax: Int = 1,
     remoteMax: Int = 1,
     recheckIntervalMs: Long = 30_000,
+    localTransfers: Int = 1,
+    remoteTransfers: Int = 1,
     val online: MutableMap<Machine, Boolean> = ConcurrentHashMap(mapOf(Machine.Local to true, REMOTE to true)),
     @Volatile var free: Long? = Long.MAX_VALUE,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
@@ -124,7 +149,14 @@ private class Harness(
     private val dir = Files.createTempDirectory("scheduler-spec")
     val store = JobStore(dir.resolve("jobs.json"))
     val settings = SettingsStore(dir.resolve("settings.json")).apply {
-        update { it.copy(machines = listOf(MachineSettings(Machine.Local, maxConcurrent = localMax), MachineSettings(REMOTE, maxConcurrent = remoteMax))) }
+        update {
+            it.copy(
+                machines = listOf(
+                    MachineSettings(Machine.Local, maxConcurrent = localMax, maxTransfers = localTransfers),
+                    MachineSettings(REMOTE, maxConcurrent = remoteMax, maxTransfers = remoteTransfers),
+                ),
+            )
+        }
     }
     val fake = FakeExecutor(store)
     val finished = CopyOnWriteArrayList<Job>()
@@ -155,7 +187,8 @@ class SchedulerSpec : FunSpec({
         remoteMax: Int = 1,
         recheckIntervalMs: Long = 30_000,
         free: Long? = Long.MAX_VALUE,
-    ) = Harness(localMax, remoteMax, recheckIntervalMs, free = free).also(harnesses::add)
+        localTransfers: Int = 1,
+    ) = Harness(localMax, remoteMax, recheckIntervalMs, localTransfers = localTransfers, free = free).also(harnesses::add)
 
     afterEach {
         harnesses.forEach { it.scope.cancel() }
@@ -200,7 +233,7 @@ class SchedulerSpec : FunSpec({
         h.scheduler.start()
         h.scheduler.enqueue(listOf(job("a")))
         until { h.scheduler.progress.value["a"] != null }
-        h.scheduler.progress.value["a"]!!.phase shouldBe JobState.StagingIn
+        h.scheduler.progress.value["a"]!!.phase shouldBe JobState.Encoding
         h.fake.finish("a", JobState.Failed)
         until { h.scheduler.runningCount.value == 0 }
         h.scheduler.progress.value["a"] shouldBe null
@@ -375,12 +408,14 @@ class SchedulerSpec : FunSpec({
         val h = harness()
         h.store.upsert(job("e1", state = JobState.Encoding).copy(encodePid = 42, workerJobDir = "/w/e1"))
         h.store.upsert(job("q1"))
+        h.store.upsert(job("p1", Machine.Local, source = REMOTE))
         h.scheduler.start()
-        until { h.fake.calls.size == 1 }
-        delay(200)
-        h.fake.started() shouldContainExactly listOf("e1")
-        h.fake.finish("e1", JobState.AwaitingReview) { it.copy(encodePid = null) }
+        // Review Focus 4: the re-attach holds the encode slot; a download still starts beside it.
         until { h.fake.calls.size == 2 }
+        delay(200)
+        h.fake.phases() shouldContainExactlyInAnyOrder listOf("e1" to Phase.Encode, "p1" to Phase.StageIn)
+        h.fake.finish("e1", JobState.AwaitingReview) { it.copy(encodePid = null) }
+        until { h.fake.calls.size == 3 }
         h.fake.started().last() shouldBe "q1"
     }
 
@@ -396,12 +431,12 @@ class SchedulerSpec : FunSpec({
         h.finished.map { it.id to it.state } shouldBe listOf("a" to JobState.AwaitingReview)
     }
 
-    test("a job kept for retry (Encoding with pid) is re-executed after the recheck interval and finishes once") {
+    test("a job kept for retry (Encoded with error) is re-executed after the recheck interval and finishes once") {
         val recheck = 300L
         val h = harness(recheckIntervalMs = recheck)
         h.scheduler.start()
         h.scheduler.enqueue(listOf(job("a")))
-        h.fake.finish("a", JobState.Encoding) { it.copy(encodePid = 99, workerJobDir = "/w/a", error = "stage out failed") }
+        h.fake.finish("a", JobState.Encoded) { it.copy(encodePid = 99, workerJobDir = "/w/a", error = "stage out failed") }
         val keptAt = System.currentTimeMillis()
         until { h.scheduler.runningCount.value == 0 }
         h.finished shouldHaveSize 0
@@ -409,6 +444,7 @@ class SchedulerSpec : FunSpec({
         until { h.fake.calls.size == 2 }
         val second = h.fake.calls[1]
         second.id shouldBe "a"
+        second.phase shouldBe Phase.StageOut
         (second.atMs - keptAt) shouldBeGreaterThanOrEqual recheck - 20
         h.scheduler.runningCount.value shouldBe 1
 
@@ -425,10 +461,10 @@ class SchedulerSpec : FunSpec({
         h.scheduler.start()
         h.scheduler.enqueue(listOf(job("a")))
         val kept: (Job) -> Job = { it.copy(encodePid = 99, workerJobDir = "/w/a", error = "stage out failed") }
-        h.fake.finish("a", JobState.Encoding, kept)
+        h.fake.finish("a", JobState.Encoded, kept)
         until { h.fake.calls.size == 2 }
         val firstKept = System.currentTimeMillis()
-        h.fake.finish("a", JobState.Encoding, kept)
+        h.fake.finish("a", JobState.Encoded, kept)
         until(timeoutMs = 5_000) { h.fake.calls.size == 3 }
         (h.fake.calls[2].atMs - firstKept) shouldBeGreaterThanOrEqual 2 * recheck - 20
     }
@@ -437,7 +473,7 @@ class SchedulerSpec : FunSpec({
         val h = harness(recheckIntervalMs = 10_000)
         h.scheduler.start()
         h.scheduler.enqueue(listOf(job("a")))
-        h.fake.finish("a", JobState.Encoding) { it.copy(encodePid = 99, workerJobDir = "/w/a", error = "x") }
+        h.fake.finish("a", JobState.Encoded) { it.copy(encodePid = 99, workerJobDir = "/w/a", error = "x") }
         until { h.scheduler.runningCount.value == 0 }
         h.scheduler.cancel("a")
         h.state("a") shouldBe JobState.Cancelled
@@ -558,7 +594,7 @@ class SchedulerSpec : FunSpec({
         until { h.fake.calls.size == 1 }
         h.scheduler.shutdown(cancelEncodes = false, timeoutMs = 200)
         h.store.get("a")!!.let {
-            it.state shouldBe JobState.StagingIn
+            it.state shouldBe JobState.Encoding
             it.cleanupPending shouldBe false
         }
         gate.complete(Unit)
@@ -626,6 +662,193 @@ class SchedulerSpec : FunSpec({
         val n = h.fake.cleaned.size
         delay(recheck * 6)
         h.fake.cleaned shouldHaveSize n
+    }
+
+    context("transfer queue") {
+        fun pulled(id: String, inputSize: Long = 0) = job(id, Machine.Local, inputSize = inputSize, source = REMOTE)
+
+        test("a download runs while an encode runs; each kind has its own slot") {
+            val h = harness()
+            h.scheduler.start()
+            h.scheduler.enqueue(listOf(pulled("a"), pulled("b")))
+            until { h.fake.calls.size == 1 }
+            delay(200)
+            h.fake.phases() shouldContainExactly listOf("a" to Phase.StageIn)
+            h.state("b") shouldBe JobState.Queued
+
+            h.fake.finish("a", JobState.Staged)
+            until { h.fake.calls.size == 3 }
+            h.fake.phases().drop(1) shouldContainExactlyInAnyOrder listOf("a" to Phase.Encode, "b" to Phase.StageIn)
+            h.scheduler.runningCount.value shouldBe 2
+            h.fake.maxConcurrent(Machine.Local) shouldBe 1
+            h.fake.maxTransfers(Machine.Local) shouldBe 1
+        }
+
+        test("run-ahead stops at maxConcurrent downloaded-or-downloading jobs") {
+            val h = harness(localTransfers = 4)
+            h.scheduler.start()
+            h.scheduler.enqueue(listOf(pulled("a"), pulled("b"), pulled("c")))
+            until { h.fake.calls.size == 1 }
+            delay(200)
+            h.fake.phases() shouldContainExactly listOf("a" to Phase.StageIn)
+
+            h.fake.finish("a", JobState.Staged)
+            until { h.fake.calls.size == 3 }
+            h.fake.finish("b", JobState.Staged)
+            delay(300)
+            // a encodes, b waits downloaded: the run-ahead is full, c doesn't download yet.
+            h.fake.phases().drop(1) shouldContainExactlyInAnyOrder listOf("a" to Phase.Encode, "b" to Phase.StageIn)
+            h.state("b") shouldBe JobState.Staged
+            h.state("c") shouldBe JobState.Queued
+
+            h.fake.finish("a", JobState.AwaitingReview)
+            until { h.fake.calls.size == 5 }
+            h.fake.phases().drop(3) shouldContainExactlyInAnyOrder listOf("b" to Phase.Encode, "c" to Phase.StageIn)
+        }
+
+        test("a finished encode frees its encode slot at once; its stage-out waits for a transfer slot") {
+            val h = harness()
+            h.scheduler.start()
+            h.scheduler.enqueue(listOf(pulled("a"), pulled("b"), pulled("c")))
+            h.fake.finish("a", JobState.Staged)
+            until { h.fake.calls.size == 3 } // a Encode, b StageIn
+
+            h.fake.finish("a", JobState.Encoded) { it.copy(encodePid = 9, workerJobDir = "/w/a") }
+            delay(300)
+            // b's download holds the only transfer slot; nothing else is ready to encode.
+            h.fake.calls shouldHaveSize 3
+            h.state("a") shouldBe JobState.Encoded
+
+            h.fake.finish("b", JobState.Staged)
+            until { h.fake.calls.size == 5 }
+            // Queue order: a's stage-out gets the transfer slot before c's download.
+            h.fake.phases().drop(3) shouldContainExactlyInAnyOrder listOf("b" to Phase.Encode, "a" to Phase.StageOut)
+            delay(200)
+            h.state("c") shouldBe JobState.Queued
+            h.fake.maxTransfers(Machine.Local) shouldBe 1
+            h.fake.maxConcurrent(Machine.Local) shouldBe 1
+        }
+
+        test("stage-out on the same machine does not use a transfer slot") {
+            val h = harness(localMax = 2)
+            h.scheduler.start()
+            h.scheduler.enqueue(listOf(pulled("p"), job("l")))
+            until { h.fake.calls.size == 2 } // p StageIn holds the transfer slot, l encodes
+            h.fake.finish("l", JobState.Encoded) { it.copy(encodePid = 9, workerJobDir = "/w/l") }
+            until { h.fake.calls.size == 3 }
+            h.fake.phases().last() shouldBe ("l" to Phase.StageOut)
+            h.fake.maxTransfers(Machine.Local) shouldBe 1
+        }
+
+        test("maxTransfers = 2 runs two downloads at once") {
+            val h = harness(localMax = 2, localTransfers = 2)
+            h.scheduler.start()
+            h.scheduler.enqueue(listOf(pulled("a"), pulled("b"), pulled("c")))
+            until { h.fake.calls.size == 2 }
+            delay(200)
+            h.fake.phases() shouldContainExactly listOf("a" to Phase.StageIn, "b" to Phase.StageIn)
+            h.state("c") shouldBe JobState.Queued
+            h.fake.maxTransfers(Machine.Local) shouldBe 2
+        }
+
+        test("a Staged job waits for a free encode slot, without a second disk check") {
+            val h = harness()
+            h.store.upsert(pulled("s", inputSize = 100).copy(state = JobState.Staged, workerJobDir = "/w/s"))
+            h.free = 0
+            h.store.upsert(job("e", state = JobState.Encoding).copy(encodePid = 1, workerJobDir = "/w/e"))
+            h.scheduler.start()
+            until { h.fake.calls.size == 1 }
+            delay(200)
+            h.fake.started() shouldContainExactly listOf("e")
+            h.state("s") shouldBe JobState.Staged
+
+            h.fake.finish("e", JobState.AwaitingReview)
+            until { h.fake.calls.size == 2 }
+            h.fake.phases().last() shouldBe ("s" to Phase.Encode)
+        }
+
+        test("cancel of Staged / Encoded marks them Cancelled and cleans up; remove cleans up then removes") {
+            val h = harness(localMax = 0) // nothing encodes; the Encoded job's source is offline so it stays put
+            h.online[REMOTE] = false
+            h.store.upsert(pulled("s").copy(state = JobState.Staged, workerJobDir = "/w/s"))
+            h.store.upsert(pulled("e").copy(state = JobState.Encoded, workerJobDir = "/w/e", encodePid = 3))
+            h.store.upsert(pulled("s2").copy(state = JobState.Staged, workerJobDir = "/w/s2"))
+            h.store.upsert(pulled("e2").copy(state = JobState.Encoded, workerJobDir = "/w/e2", encodePid = 4))
+            h.scheduler.start()
+            h.scheduler.cancel("s")
+            h.scheduler.cancel("e")
+            h.state("s") shouldBe JobState.Cancelled
+            h.state("e") shouldBe JobState.Cancelled
+            until { h.fake.cleaned.containsAll(listOf("s", "e")) }
+            h.scheduler.remove("s2")
+            h.scheduler.remove("e2")
+            until { h.store.get("s2") == null && h.store.get("e2") == null }
+            h.fake.cleaned shouldContain "s2"
+            h.fake.cleaned shouldContain "e2"
+            h.fake.calls shouldHaveSize 0
+        }
+
+        test("remove of an Encoded job whose worker is unreachable cancels it, so a later cleanup can't leave it to stage out a deleted file") {
+            val h = harness(recheckIntervalMs = 100)
+            h.store.upsert(pulled("e").copy(state = JobState.Encoded, workerJobDir = "/w/e", encodePid = 3))
+            h.online[REMOTE] = false // the stage-out waits; the worker (Local) is online
+            val reachable = java.util.concurrent.atomic.AtomicBoolean(false)
+            h.fake.cleanup = { j ->
+                val cur = h.store.get(j.id)!!
+                h.store.upsert(if (reachable.get()) cur.copy(cleanupPending = false, encodePid = null) else cur.copy(cleanupPending = true, error = "cleanup pending: local offline"))
+            }
+            h.scheduler.start()
+            h.scheduler.remove("e")
+            until { h.store.get("e")?.error?.contains("not removed") == true }
+            h.state("e") shouldBe JobState.Cancelled
+
+            reachable.set(true)
+            h.online[REMOTE] = true
+            until(timeoutMs = 5_000) { h.store.get("e")?.cleanupPending == false }
+            delay(300)
+            h.state("e") shouldBe JobState.Cancelled
+            h.fake.calls shouldHaveSize 0
+        }
+
+        test("Review Focus 2: a Staged job being removed is not started while its cleanup runs") {
+            val h = harness()
+            val gate = CompletableDeferred<Unit>()
+            h.fake.cleanup = { j -> gate.await(); h.store.get(j.id)?.let { h.store.upsert(it.copy(cleanupPending = false)) } }
+            h.store.upsert(pulled("s").copy(state = JobState.Staged, workerJobDir = "/w/s"))
+            h.scheduler.remove("s")
+            h.scheduler.start()
+            delay(300)
+            h.fake.calls shouldHaveSize 0
+            gate.complete(Unit)
+            until { h.store.get("s") == null }
+            h.fake.calls shouldHaveSize 0
+        }
+
+        test("Review Focus 3: an Encoded job waits with a reason while its source is offline, then stages out") {
+            val h = harness(recheckIntervalMs = 200)
+            h.online[REMOTE] = false
+            h.store.upsert(pulled("a").copy(state = JobState.Encoded, workerJobDir = "/w/a", encodePid = 5))
+            h.scheduler.start()
+            until { h.scheduler.waitReasons.value["a"] != null }
+            h.scheduler.waitReasons.value["a"] shouldBe "waiting: box offline"
+            delay(300)
+            h.fake.calls shouldHaveSize 0
+
+            h.online[REMOTE] = true
+            until { h.fake.calls.size == 1 }
+            h.fake.phases() shouldContainExactly listOf("a" to Phase.StageOut)
+            until { h.scheduler.waitReasons.value["a"] == null } // published when the tick that started it ends
+        }
+
+        test("a Queued download waits while its source is offline") {
+            val h = harness(recheckIntervalMs = 200)
+            h.online[REMOTE] = false
+            h.scheduler.start()
+            h.scheduler.enqueue(listOf(pulled("a")))
+            until { h.scheduler.waitReasons.value["a"] != null }
+            h.scheduler.waitReasons.value["a"] shouldBe "waiting: box offline"
+            h.fake.calls shouldHaveSize 0
+        }
     }
 
     test("move reorders the queue") {

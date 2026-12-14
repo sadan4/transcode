@@ -16,7 +16,10 @@ import zip.sadan.transcode.machine.Machine
 data class MachineSettings(
     val machine: Machine,
     val enabled: Boolean = true,
+    /** Encodes running at once on this worker. */
     val maxConcurrent: Int = 1,
+    /** Copies to and from this worker running at once (stage-ins and stage-outs together). */
+    val maxTransfers: Int = 1,
     val tempDir: String = ".cache/transcode",
     val ffmpeg: String = "ffmpeg",
     val ffprobe: String = "ffprobe",

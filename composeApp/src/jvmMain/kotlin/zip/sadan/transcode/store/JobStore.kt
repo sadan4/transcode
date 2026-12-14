@@ -63,16 +63,17 @@ class JobStore(private val file: Path) {
     }
 
     /**
-     * An encode with a saved pid is re-attached by the scheduler. A stage-out with a saved pid is too: its finished
-     * encode is still in the worker job dir, and re-attaching stages it out again. Every other in-flight stage is dead.
-     * A job blocked on low disk never started, so it is simply queued again.
+     * An encode with a saved pid is re-attached by the scheduler. A stage-out with a saved pid goes back to Encoded:
+     * ffmpeg already exited 0 and its output is still in the worker job dir, so it is staged out again. Every other
+     * in-flight stage is dead. A job blocked on low disk never started, so it is simply queued again. Staged and
+     * Encoded jobs rest between phases and stay as they are.
      */
     private fun recover(job: Job): Job = when (job.state) {
         JobState.StagingIn -> job.copy(state = JobState.Interrupted)
         // Never started: queued again, the disk check runs anew.
         JobState.BlockedLowDisk -> job.copy(state = JobState.Queued)
         JobState.StagingOut ->
-            job.copy(state = if (job.encodePid == null) JobState.Interrupted else JobState.Encoding)
+            job.copy(state = if (job.encodePid == null) JobState.Interrupted else JobState.Encoded)
         JobState.Encoding -> if (job.encodePid == null) job.copy(state = JobState.Interrupted) else job
         else -> job
     }

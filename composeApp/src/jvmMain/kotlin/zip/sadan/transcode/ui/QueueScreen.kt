@@ -54,6 +54,8 @@ import zip.sadan.transcode.review.VerifyReport
 
 private val AMBER = Color(0xFFFFB300)
 private val REORDERABLE = setOf(JobState.Queued, JobState.BlockedLowDisk, JobState.Interrupted, JobState.Failed)
+/** States a job waits in for its next phase to start; the scheduler may publish why it isn't. */
+private val WAITING = setOf(JobState.Queued, JobState.Staged, JobState.Encoded)
 private val RETRYABLE = setOf(JobState.Failed, JobState.Cancelled, JobState.Interrupted, JobState.Rejected)
 
 @Composable
@@ -229,7 +231,9 @@ private val JobState.label
         JobState.Queued -> "Queued"
         JobState.BlockedLowDisk -> "Low disk"
         JobState.StagingIn -> "Copying in"
+        JobState.Staged -> "Downloaded"
         JobState.Encoding -> "Encoding"
+        JobState.Encoded -> "Encoded"
         JobState.StagingOut -> "Copying out"
         JobState.AwaitingReview -> "Awaiting review"
         JobState.Accepted -> "Replaced"
@@ -244,7 +248,9 @@ private val JobState.description
         JobState.Queued -> "Waiting for a free slot on its worker."
         JobState.BlockedLowDisk -> "Waiting for space: the worker needs twice the source file's size free to start."
         JobState.StagingIn -> "Copying the source file to the worker."
+        JobState.Staged -> "Source copied to the worker; waiting for a free encode slot."
         JobState.Encoding -> "ffmpeg is encoding on the worker."
+        JobState.Encoded -> "Encode finished; waiting for a free transfer slot to copy it back."
         JobState.StagingOut -> "Copying the encoded file back to the source machine."
         JobState.AwaitingReview -> "Done. Review the output, then replace the original with it or reject (deletes the output)."
         JobState.Accepted -> "Original replaced by the encode."
@@ -273,7 +279,7 @@ private fun QueueRow(
 ) {
     val scheduler = model.scheduler
     var moveMenu by remember { mutableStateOf(false) }
-    val kept = job.state == JobState.Encoding && job.error != null
+    val kept = job.state == JobState.Encoded && job.error != null
     Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (job.state == JobState.AwaitingReview) Checkbox(selected, onSelect)
@@ -311,7 +317,7 @@ private fun QueueRow(
                 style = MaterialTheme.typography.bodySmall
             )
         }
-        if (job.state == JobState.Queued && waitReason != null) Text(
+        if (job.state in WAITING && waitReason != null) Text(
             waitReason, color = AMBER, style = MaterialTheme.typography.bodySmall
         )
         @OptIn(ExperimentalLayoutApi::class) FlowRow(
@@ -319,7 +325,7 @@ private fun QueueRow(
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             val st = job.state
-            if (st == JobState.Queued || st == JobState.BlockedLowDisk || st.active) {
+            if (st in WAITING || st == JobState.BlockedLowDisk || st.active) {
                 TextButton(onClick = { scheduler.cancel(job.id) }) { Text("Cancel") }
             }
             if (st == JobState.AwaitingReview) TextButton(onClick = onReview) { Text("Review") }

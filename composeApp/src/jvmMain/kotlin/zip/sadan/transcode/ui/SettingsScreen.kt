@@ -3,6 +3,7 @@ package zip.sadan.transcode.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -154,6 +155,15 @@ private fun MachinesSection(model: AppModel) {
                                 }
                             }) { Text("✕ Remove") }
                         }
+                    }
+                    // Own row: the first one is already full at the default window width.
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Spacer(Modifier.width(160.dp))
+                        Text("Max transfers")
+                        OutlinedButton(onClick = { focus.clearFocus(); edit { it.copy(maxTransfers = (it.maxTransfers - 1).coerceIn(1, 16)) } }, enabled = ms.maxTransfers > 1) { Text("−") }
+                        Text(ms.maxTransfers.toString())
+                        OutlinedButton(onClick = { focus.clearFocus(); edit { it.copy(maxTransfers = (it.maxTransfers + 1).coerceIn(1, 16)) } }, enabled = ms.maxTransfers < 16) { Text("+") }
+                        Text("copies to or from this machine at once", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CommitField(ms.tempDir, "Temp dir", Modifier.weight(1f), error = { if (it.isBlank()) "required" else null }) { v -> edit { it.copy(tempDir = v) } }

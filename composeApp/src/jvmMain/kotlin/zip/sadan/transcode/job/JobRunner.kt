@@ -19,18 +19,25 @@ import zip.sadan.transcode.store.SettingsStore
 import java.io.File
 
 interface JobExecutor {
-    /** Fresh job: full pipeline. Job in Encoding with encodePid != null: re-attach (skip stage-in and launch).
-     *  Returns the job in AwaitingReview | Failed (cleanupPending when the worker couldn't be cleaned up), or in
-     *  Encoding (encodePid set, error set) when stage-out could not finish (errors kept recurring, or a file blocks
-     *  the output path): the finished encode is kept on the worker and calling execute again later re-attaches and
-     *  retries stage-out. On coroutine cancellation it persists the outcome (see Cancellation) and rethrows. */
+    /**
+     * Runs the one phase `job.nextPhase()` names (throws [IllegalArgumentException] when it is null):
+     * - [Phase.StageIn]: job dir, probe, copy the source to the worker. Returns Staged | Failed.
+     * - [Phase.Encode]: launch ffmpeg (from Queued or Staged) or re-attach (Encoding with encodePid), then poll until
+     *   it exits. Returns Encoded (encodePid kept) | Failed.
+     * - [Phase.StageOut]: copy the output next to its final path and move it in. Returns AwaitingReview, or Encoded
+     *   with an error when stage-out could not finish (errors kept recurring, or a file blocks the output path): the
+     *   finished encode stays on the worker and a later call retries.
+     * Failed is cleanupPending when the worker couldn't be cleaned up. On coroutine cancellation it persists the
+     * outcome and rethrows; a cancel that isn't the user's leaves a Staged or Encoded job as it was.
+     */
     suspend fun execute(job: Job, onProgress: (JobProgress) -> Unit, userCancelled: () -> Boolean): Job
 
     suspend fun cleanupInterrupted(job: Job)
 }
 
 /**
- * Runs a job: stage in -> detached encode on the worker -> poll -> stage out -> cleanup.
+ * Runs a job's phases: stage in (job dir, probe, copy) -> detached encode on the worker + poll -> stage out + cleanup.
+ * Each [execute] runs one of them; the scheduler decides when the next one starts.
  *
  * [runnerFor] serves every command this class runs itself (mkdir, launch, status, kill, test, mv, rm, tail).
  * [ffprobe] and [transfer] use [registry] directly. [hopDirFor] must return a path whose last segment is the job id
@@ -82,15 +89,35 @@ class JobRunner(
     }
 
     override suspend fun execute(job: Job, onProgress: (JobProgress) -> Unit, userCancelled: () -> Boolean): Job {
+        val phase = requireNotNull(job.nextPhase()) { "job ${job.id} in ${job.state} has no phase to run" }
         val t = Tracker(job)
-        // Once ffmpeg exited 0, `out.<ext>` may be the only copy of the encode: from then on nothing but a user
-        // cancel may delete it, so no exception reaches [fail].
-        var encoded = false
+        // In stage-out, `out.<ext>` may be the only copy of the encode: nothing but a user cancel may delete it, so no
+        // exception reaches [fail].
+        val encoded = phase == Phase.StageOut
         return try {
-            if (!(job.state == JobState.Encoding && job.encodePid != null)) prepareAndLaunch(t, onProgress)
-            poll(t, onProgress)
-            encoded = true
-            stageOut(t, onProgress)
+            when (phase) {
+                Phase.StageIn -> {
+                    prepare(t, onProgress)
+                    t.save(t.job.copy(state = JobState.Staged))
+                }
+                Phase.Encode -> {
+                    when (job.state) {
+                        JobState.Encoding -> Unit // re-attach
+                        JobState.Staged -> {
+                            val staged = stagedInput(job.workerJobDir ?: throw Failure("no worker job dir"), job)!!
+                            if (!exists(job.worker, staged)) throw Failure("staged input missing: $staged")
+                            launch(t, staged)
+                        }
+                        else -> {
+                            prepare(t, onProgress)
+                            launch(t, job.source.path)
+                        }
+                    }
+                    poll(t, onProgress)
+                    t.save(t.job.copy(state = JobState.Encoded))
+                }
+                Phase.StageOut -> stageOut(t, onProgress)
+            }
         } catch (e: CancellationException) {
             withContext(NonCancellable) { onCancelled(t, userCancelled()) }
             throw e
@@ -111,8 +138,8 @@ class JobRunner(
         }
     }
 
-    /** Steps 1-4: job dir, probe, stage in, launch. Leaves the job in Encoding with its pid persisted. */
-    private suspend fun prepareAndLaunch(t: Tracker, onProgress: (JobProgress) -> Unit) {
+    /** Job dir, probe, and (when the source is on another machine) the copy to the worker. Leaves it StagingIn. */
+    private suspend fun prepare(t: Tracker, onProgress: (JobProgress) -> Unit) {
         val job = t.job
         require(job.id.isNotBlank() && '/' !in job.id && job.id != "." && job.id != "..") { "invalid job id: ${job.id}" }
         val worker = job.worker
@@ -135,19 +162,20 @@ class JobRunner(
         val probe = ffprobe.probe(job.source).getOrElse { throw Failure("probe failed: ${it.message}") }
         t.save(t.job.copy(inputDurationSec = probe.format.durationSec))
 
-        val staged = stagedInput(jobDir, job)
-        val input = if (staged == null) {
-            job.source.path
-        } else {
-            try {
-                copy(job.id, job.source, Location(worker, staged), false) { onProgress(phase(JobState.StagingIn, it)) }
-            } catch (e: TransferException) {
-                throw Failure("stage in failed: ${e.message}")
-            }
-            staged
+        val staged = stagedInput(jobDir, job) ?: return
+        try {
+            copy(job.id, job.source, Location(worker, staged), false) { onProgress(phase(JobState.StagingIn, it)) }
+        } catch (e: TransferException) {
+            throw Failure("stage in failed: ${e.message}")
         }
+    }
 
-        t.save(t.job.copy(state = JobState.Encoding))
+    /** Starts ffmpeg on [input]: leaves the job in Encoding with its pid persisted. */
+    private suspend fun launch(t: Tracker, input: String) {
+        val job = t.job
+        val worker = job.worker
+        val jobDir = job.workerJobDir ?: throw Failure("no worker job dir")
+        t.save(job.copy(state = JobState.Encoding))
         val argv = EncodeScripts.ffmpegArgv(
             ffmpeg = settings.settings.value.machineSettings(worker).ffmpeg,
             input = input,
@@ -192,7 +220,7 @@ class JobRunner(
         return if (r.ok) r.stdout.trim().toLongOrNull() else null
     }
 
-    /** Step 5: polls until ffmpeg exits 0; throws [Failure] for a non-zero exit or a vanished process. */
+    /** Polls until ffmpeg exits 0; throws [Failure] for a non-zero exit or a vanished process. */
     private suspend fun poll(t: Tracker, onProgress: (JobProgress) -> Unit) {
         val job = t.job
         val jobDir = job.workerJobDir ?: throw Failure("no worker job dir to re-attach to")
@@ -230,12 +258,12 @@ class JobRunner(
     }
 
     /**
-     * Steps 6-8: copy the output next to the final path, move it into place without overwriting, clean up.
+     * Copy the output next to the final path, move it into place without overwriting, clean up.
      *
      * The worker job dir (with `out.<ext>`) and `encodePid` stay until AwaitingReview: a same-machine stage-out
      * copies rather than moves, and no error may reach [cleanup] while the worker output is the only copy. Errors
      * are retried with backoff; after [STAGE_OUT_ATTEMPTS], or at once for [Blocked], the job is persisted as
-     * `Encoding` with its pid and returned, so a later [execute] re-attaches (status EXIT:0) and stages out again.
+     * `Encoded` (with its pid and an error) and returned, so a later [execute] stages out again.
      */
     private suspend fun stageOut(t: Tracker, onProgress: (JobProgress) -> Unit): Job {
         val job = t.job
@@ -314,13 +342,13 @@ class JobRunner(
     }
 
     /**
-     * Stage-out couldn't finish: back to `Encoding` with the pid and the job dir kept, so a re-attach stages out
+     * Stage-out couldn't finish: back to `Encoded` with the pid and the job dir kept, so a later run stages out
      * again. The partial is removed unless a final mv may have taken it (then it must stay as evidence).
      */
     private suspend fun keepForRetry(t: Tracker, error: String?): Job = withContext(NonCancellable) {
         val job = t.job
         val gone = !job.finalMoveStarted && job.partialOutput?.let { removePartial(job.source.machine, it) } != false
-        t.save(job.copy(state = JobState.Encoding, partialOutput = if (gone) null else job.partialOutput, error = error))
+        t.save(job.copy(state = JobState.Encoded, partialOutput = if (gone) null else job.partialOutput, error = error))
     }
 
     /** `rm -f -- partial` on the source, best effort; true when it is gone. The worker output still exists, so
@@ -346,12 +374,16 @@ class JobRunner(
         val job = t.job
         if (job.state == JobState.AwaitingReview || job.state.terminal) return
         if (!userCancelled) {
+            if (job.state == JobState.Staged || job.state == JobState.Encoded) {
+                t.save(job) // resting between phases: the next phase starts later
+                return
+            }
             if (job.state == JobState.Encoding && job.encodePid != null) {
                 t.save(job) // keep encoding detached; re-attached on next launch
                 return
             }
             if (job.state == JobState.StagingOut && job.encodePid != null) {
-                // The encode is done and stays in the job dir; next launch re-attaches and stages out again.
+                // The encode is done and stays in the job dir; it is staged out again later.
                 keepForRetry(t, job.error)
                 return
             }

@@ -67,10 +67,17 @@ class JobStoreSpec : FunSpec({
         store.upsert(job("rev", JobState.AwaitingReview))
         store.upsert(job("q", JobState.Queued))
         store.upsert(job("fail", JobState.Failed).copy(cleanupPending = true))
+        val staged = job("staged", JobState.Staged).copy(workerJobDir = "/w/s")
+        val encoded = job("encoded", JobState.Encoded).copy(workerJobDir = "/w/e", encodePid = 7)
+        store.upsert(staged)
+        store.upsert(encoded)
         val byId = JobStore(file).jobs.value.associateBy { it.id }
         byId["in"]!!.state shouldBe JobState.Interrupted
         byId["out"]!!.state shouldBe JobState.Interrupted
-        byId["outpid"]!!.state shouldBe JobState.Encoding
+        // ffmpeg already exited 0 before stage-out: the encode waits for its stage-out again.
+        byId["outpid"]!!.state shouldBe JobState.Encoded
+        byId["staged"] shouldBe staged
+        byId["encoded"] shouldBe encoded
         byId["outpid"]!!.encodePid shouldBe 456L
         byId["outpid"]!!.finalMoveStarted shouldBe true
         byId["low"]!!.state shouldBe JobState.Queued

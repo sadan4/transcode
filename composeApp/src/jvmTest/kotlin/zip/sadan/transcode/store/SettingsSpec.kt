@@ -39,6 +39,12 @@ class SettingsSpec : FunSpec({
         SettingsStore(file).update { it.copy(machines = it.machines + ms) }
         SettingsStore(file).settings.value.machineSettings(Machine.Remote("box")) shouldBe ms
     }
+    test("maxTransfers defaults to 1 and round trips") {
+        MachineSettings(Machine.Local).maxTransfers shouldBe 1
+        val file = tmp().resolve("settings.json")
+        SettingsStore(file).update { it.copy(machines = listOf(MachineSettings(Machine.Local, maxTransfers = 3))) }
+        SettingsStore(file).settings.value.machineSettings(Machine.Local).maxTransfers shouldBe 3
+    }
     test("default worker and startup machine round trip") {
         val file = tmp().resolve("settings.json")
         SettingsStore(file).update { it.copy(defaultWorker = Machine.Remote("box"), startupMachine = Machine.Local) }

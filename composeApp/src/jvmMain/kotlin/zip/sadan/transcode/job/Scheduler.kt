@@ -17,10 +17,15 @@ import java.util.UUID
 import kotlinx.coroutines.Job as Coroutine
 
 /**
- * Starts queued jobs on their workers, at most `maxConcurrent` per machine, when the worker is online and has
- * twice the input size free. One dispatcher coroutine makes every start decision; it wakes on [enqueue], on a job
- * stopping, on a settings change, at a kept job's retry time, and every [recheckIntervalMs]. It also retries pending
- * cleanups (doubling backoff) while their worker is online, and publishes why a queued job isn't starting.
+ * Starts each job's next [Phase] on its worker, in queue order. Per worker, encodes hold one of `maxConcurrent`
+ * encode slots, and copies between machines (stage-in, stage-out) hold one of `maxTransfers` transfer slots, so
+ * downloads and uploads run alongside encodes. Downloads run ahead by at most `maxConcurrent` jobs (StagingIn +
+ * Staged) per worker, which bounds the disk the staged inputs use. A job leaving Queued also needs its worker online
+ * and twice the input size free there; a transfer also needs its source online.
+ *
+ * One dispatcher coroutine makes every start decision; it wakes on [enqueue], on a job stopping, on a settings
+ * change, at a kept stage-out's retry time, and every [recheckIntervalMs]. It also retries pending cleanups
+ * (doubling backoff) while their worker is online, and publishes why a waiting job isn't starting.
  *
  * The executor persists its own state transitions; this class persists only queue-level ones (blocking, cancelling
  * a job that isn't executing, retry copies, reassign, remove).
@@ -46,7 +51,9 @@ class Scheduler(
     /** Why a machine that isn't online isn't, e.g. "offline" or "not connected"; shown in wait reasons. */
     private val notOnlineReason: (Machine) -> String = { "offline" },
 ) {
-    private class Running(val worker: Machine) {
+    /** An executing phase; [transfer] = it holds a transfer slot (else an encode slot, unless [phase] is a
+     *  same-machine stage-out, which holds neither). */
+    private class Running(val worker: Machine, val phase: Phase, val transfer: Boolean) {
         @Volatile var userCancelled = false
         lateinit var coroutine: Coroutine
     }
@@ -56,7 +63,8 @@ class Scheduler(
     private val cleanups = HashMap<String, Coroutine>()
     private val removing = HashSet<String>()
 
-    /** Jobs kept for a stage-out retry: when (monotonic ms) they may run again, and the wait after the next keep. */
+    /** Encoded jobs kept for a stage-out retry: when (monotonic ms) they may run again, and the wait after the next
+     *  keep. */
     private val retryAt = HashMap<String, Long>()
     private val retryBackoff = HashMap<String, Long>()
 
@@ -77,7 +85,7 @@ class Scheduler(
 
     private val _waitReasons = MutableStateFlow<Map<String, String>>(emptyMap())
 
-    /** Job id -> why that queued job is not starting (worker not online, disk check failed). */
+    /** Job id -> why that waiting job is not starting (worker or source not online, disk check failed). */
     val waitReasons: StateFlow<Map<String, String>> = _waitReasons
 
     /** Cleans up Interrupted and cleanupPending jobs, then dispatches; the first tick re-attaches every encode. */
@@ -104,7 +112,8 @@ class Scheduler(
         signal()
     }
 
-    /** User cancel: an executing job is cancelled with `userCancelled() == true`; a waiting one becomes Cancelled. */
+    /** User cancel: an executing job is cancelled with `userCancelled() == true`; a waiting one becomes Cancelled (a
+     *  Staged or Encoded one, or an encode not yet re-attached, then has its worker side cleaned up). */
     fun cancel(id: String) {
         synchronized(lock) {
             running[id]?.let {
@@ -116,7 +125,7 @@ class Scheduler(
             when {
                 job.state == JobState.Queued || job.state == JobState.BlockedLowDisk ->
                     store.upsert(job.copy(state = JobState.Cancelled, finishedAt = System.currentTimeMillis()))
-                job.isKeptEncode() -> cancelKept(job)
+                job.isResting() || job.isReattach() -> cancelRest(job)
             }
         }
         signal()
@@ -158,17 +167,27 @@ class Scheduler(
     }
 
     /**
-     * Non-active jobs only. An Interrupted or cleanupPending job, or one holding a review copy, is cleaned up first
-     * and removed only if that cleanup finished and left nothing pending; otherwise it stays (with an error saying
-     * why, if the worker was unreachable).
+     * Non-active jobs only. An Interrupted, Staged, Encoded or cleanupPending job, or one holding a review copy, is
+     * cleaned up first and removed only if that cleanup finished and left nothing pending; otherwise it stays (with an
+     * error saying why, if the worker was unreachable).
      */
     fun remove(id: String) {
         synchronized(lock) {
             val job = store.get(id) ?: return
             if (job.state.active || id in running || id in removing) return
-            if (job.state == JobState.Interrupted || job.cleanupPending || job.reviewCopy != null) {
+            if (job.state == JobState.Interrupted || job.isResting() || job.cleanupPending || job.reviewCopy != null) {
                 removing += id
-                launchCleanup(job) { completed ->
+                // Cancelled first: a cleanup that can't finish now leaves it pending, and a Staged/Encoded job whose
+                // files a later retry deletes must never run its next phase.
+                val target = if (job.isResting()) {
+                    retryAt.remove(id)
+                    retryBackoff.remove(id)
+                    job.copy(state = JobState.Cancelled, finishedAt = System.currentTimeMillis(), cleanupPending = true, error = null)
+                        .also(store::upsert)
+                } else {
+                    job
+                }
+                launchCleanup(target) { completed ->
                     removing -= id
                     val current = store.get(id) ?: return@launchCleanup
                     when {
@@ -244,18 +263,15 @@ class Scheduler(
         val jobs = synchronized(lock) {
             if (stopped) return
             val jobs = store.jobs.value
-            val waiting = jobs.filter { it.isKeptEncode() && it.id !in running }.map { it.id }.toSet()
+            val waiting = jobs.filter { it.state == JobState.Encoded && it.id !in running }.map { it.id }.toSet()
             retryAt.keys.retainAll(waiting)
             retryBackoff.keys.retainAll(waiting + running.keys)
-            val now = monotonicMs()
-            // Re-attach: regardless of maxConcurrent and isOnline (the runner's poll loop waits for the worker).
+            // Re-attach: regardless of slots and isOnline (the runner's poll loop waits for the worker); it still
+            // holds an encode slot.
             for (job in jobs) {
-                if (job.id in waiting && (retryAt[job.id] ?: 0) <= now) {
-                    retryAt.remove(job.id)
-                    launchExecute(job)
-                }
+                if (job.isReattach() && job.id !in running) launchExecute(job)
             }
-            retryCleanups(jobs, now)
+            retryCleanups(jobs, monotonicMs())
             jobs
         }
         val reasons = HashMap<String, String>()
@@ -288,33 +304,43 @@ class Scheduler(
         }
     }
 
+    /** Starts the next phase of every waiting job (Queued, BlockedLowDisk, Staged, Encoded) whose slot is free. */
     private suspend fun startQueued(jobs: List<Job>, reasons: MutableMap<String, String>) {
         val free = HashMap<Machine, Result<Long?>>()
+        val now = monotonicMs()
         for (job in jobs) {
-            if (!job.isStartable()) continue
+            if (job.isReattach() || job.cleanupPending) continue
+            val phase = job.nextPhase() ?: continue
             val worker = job.worker
-            if (!synchronized(lock) { job.id !in running && hasSlot(worker) }) continue
-            if (!isOnline(worker)) {
-                reasons[job.id] = "waiting: ${label(worker)} ${notOnlineReason(worker)}"
+            if (!synchronized(lock) { !busy(job.id) && canStart(job, phase, now) }) continue
+            val needed = if (phase == Phase.Encode) listOf(worker) else listOf(worker, job.source.machine).distinct()
+            val offline = needed.firstOrNull { !isOnline(it) }
+            if (offline != null) {
+                reasons[job.id] = "waiting: ${label(offline)} ${notOnlineReason(offline)}"
                 continue
             }
-            val result = free.getOrPut(worker) { freeBytesResult(worker) }
-            val bytes = result.getOrElse { e ->
-                reasons[job.id] = "disk check failed: ${e.message ?: e}"
-                continue
-            }
-            if (bytes == null) {
-                reasons[job.id] = "disk check failed: free space unknown"
-                continue
+            // Only a job leaving the queue claims new disk on the worker.
+            val leavesQueue = job.state == JobState.Queued || job.state == JobState.BlockedLowDisk
+            val bytes = if (!leavesQueue) null else {
+                val result = free.getOrPut(worker) { freeBytesResult(worker) }
+                result.getOrElse { e ->
+                    reasons[job.id] = "disk check failed: ${e.message ?: e}"
+                    continue
+                } ?: run {
+                    reasons[job.id] = "disk check failed: free space unknown"
+                    continue
+                }
             }
             synchronized(lock) {
                 if (stopped) return
                 // Re-read: the job may have been cancelled, reassigned or removed while freeBytes ran.
                 val current = store.get(job.id)
-                if (current != null && current.isStartable() && current.worker == worker && current.id !in running) {
-                    if (bytes < current.inputSize * 2) {
+                if (current != null && current.worker == worker && !current.isReattach() && current.nextPhase() == phase &&
+                    !current.cleanupPending && !busy(current.id)
+                ) {
+                    if (bytes != null && bytes < current.inputSize * 2) {
                         if (current.state != JobState.BlockedLowDisk) store.upsert(current.copy(state = JobState.BlockedLowDisk))
-                    } else if (hasSlot(worker)) {
+                    } else if (canStart(current, phase, now)) {
                         launchExecute(current)
                     }
                 }
@@ -322,16 +348,33 @@ class Scheduler(
         }
     }
 
-    /** Holding [lock]. */
-    private fun hasSlot(worker: Machine): Boolean =
-        running.values.count { it.worker == worker } < settings.settings.value.machineSettings(worker).maxConcurrent
+    /** Holding [lock]. A job that is executing, being removed, or being cleaned up starts nothing. */
+    private fun busy(id: String) = id in running || id in removing || id in cleanups
+
+    /** Holding [lock]. Whether [job]'s [phase] has its slot (and run-ahead room, or retry time) now. */
+    private fun canStart(job: Job, phase: Phase, now: Long): Boolean {
+        val worker = job.worker
+        val ms = settings.settings.value.machineSettings(worker)
+        val here = running.values.filter { it.worker == worker }
+        val transferFree = here.count { it.transfer } < ms.maxTransfers
+        return when (phase) {
+            Phase.Encode -> here.count { it.phase == Phase.Encode } < ms.maxConcurrent
+            Phase.StageIn -> {
+                // Read the store, not the tick's snapshot: jobs launched this tick changed state since.
+                val staged = store.jobs.value.count { it.worker == worker && it.state == JobState.Staged && it.id !in running }
+                transferFree && here.count { it.phase == Phase.StageIn } + staged < ms.maxConcurrent
+            }
+            Phase.StageOut -> (retryAt[job.id] ?: 0) <= now && (!job.usesTransferSlot(phase) || transferFree)
+        }
+    }
 
     /**
      * Holding [lock]. UNDISPATCHED so the body (and its `finally`) always runs, even if a cancel arrives before the
      * coroutine would have been dispatched; the executor then persists the cancel itself.
      */
     private fun launchExecute(job: Job) {
-        val entry = Running(job.worker)
+        val phase = requireNotNull(job.nextPhase()) { "job ${job.id} in ${job.state} has no phase" }
+        val entry = Running(job.worker, phase, job.usesTransferSlot(phase))
         running[job.id] = entry
         _runningCount.value = running.size
         entry.coroutine = scope.launch(start = CoroutineStart.UNDISPATCHED) { execute(job, entry) }
@@ -361,14 +404,17 @@ class Scheduler(
         if (result.state == JobState.AwaitingReview) guard("onJobFinished ${job.id}") { onJobFinished(result) }
     }
 
-    /** Holding [lock]. A kept encode waits (doubling backoff) and runs again; anything else resets the backoff. */
+    /**
+     * Holding [lock]. A user cancel that arrived as the phase finished cancels the job now. A kept stage-out (Encoded
+     * with an error) waits (doubling backoff) and runs again; anything else resets the backoff.
+     */
     private fun settle(result: Job, entry: Running) {
         val id = result.id
-        if (result.isKeptEncode()) {
-            if (entry.userCancelled) {
-                cancelKept(result)
-                return
-            }
+        if (entry.userCancelled && result.isResting()) {
+            cancelRest(result)
+            return
+        }
+        if (result.state == JobState.Encoded && result.error != null) {
             val wait = retryBackoff[id] ?: recheckIntervalMs
             retryAt[id] = monotonicMs() + wait
             retryBackoff[id] = (wait * 2).coerceAtMost(MAX_RETRY_BACKOFF_MS)
@@ -378,8 +424,9 @@ class Scheduler(
         }
     }
 
-    /** Holding [lock]. A finished encode waiting for stage-out: Cancelled, then the worker side is cleaned up. */
-    private fun cancelKept(job: Job) {
+    /** Holding [lock]. A job resting between phases (or an encode not yet re-attached): Cancelled, then the worker
+     *  side is cleaned up. */
+    private fun cancelRest(job: Job) {
         retryAt.remove(job.id)
         retryBackoff.remove(job.id)
         val cancelled = job.copy(
@@ -441,10 +488,11 @@ class Scheduler(
         return (next - monotonicMs()).coerceIn(1, recheckIntervalMs)
     }
 
-    private fun Job.isStartable() = state == JobState.Queued || state == JobState.BlockedLowDisk
+    /** Resting between phases, with files on the worker. */
+    private fun Job.isResting() = state == JobState.Staged || state == JobState.Encoded
 
-    /** Stage-out kept failing: the finished encode waits on the worker for a re-attach. Also a restored encode. */
-    private fun Job.isKeptEncode() = state == JobState.Encoding && encodePid != null
+    /** An encode that runs detached on the worker with nothing polling it (restored, or left by a shutdown). */
+    private fun Job.isReattach() = state == JobState.Encoding && encodePid != null
 
     private companion object {
         const val MAX_RETRY_BACKOFF_MS = 10 * 60 * 1000L

@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import zip.sadan.transcode.Preset
 import zip.sadan.transcode.machine.Capabilities
@@ -105,10 +106,30 @@ private suspend fun diesWithin(pid: Long, timeoutMs: Long = 5_000): Boolean {
     return true
 }
 
+/** Runs phases until the job rests somewhere other than a phase boundary (Staged, or Encoded without an error). */
+private suspend fun JobRunner.runToRest(job: Job, onProgress: (JobProgress) -> Unit, userCancelled: () -> Boolean): Job {
+    var j = execute(job, onProgress, userCancelled)
+    while (j.state == JobState.Staged || (j.state == JobState.Encoded && j.error == null)) j = execute(j, onProgress, userCancelled)
+    return j
+}
+
+/** A worker that isn't the source machine, served locally: commands run on this machine and [localCopy] copies. */
+private val FAKE = Machine.Remote("fake")
+
+private val localCopy: suspend (String, Location, Location, Boolean, (Double?) -> Unit) -> Unit = { _, from, to, move, _ ->
+    withContext(Dispatchers.IO) {
+        File(to.path).parentFile.mkdirs()
+        File(from.path).copyTo(File(to.path), overwrite = true)
+        if (move) File(from.path).delete()
+    }
+}
+
 private class Env(val dir: File, sources: Map<String, File>, ctl: Path) {
     val registry = MachineRegistry(ctl)
     val settings = SettingsStore(dir.toPath().resolve("settings.json")).also { s ->
-        s.update { it.copy(machines = listOf(MachineSettings(Machine.Local, tempDir = "tmp-home/tc"))) }
+        s.update {
+            it.copy(machines = listOf(MachineSettings(Machine.Local, tempDir = "tmp-home/tc"), MachineSettings(FAKE, tempDir = "tmp-home/tc")))
+        }
     }
     val store = JobStore(dir.toPath().resolve("jobs.json"))
     val home = dir.path
@@ -120,7 +141,7 @@ private class Env(val dir: File, sources: Map<String, File>, ctl: Path) {
     val seen = CopyOnWriteArrayList<JobProgress>()
 
     fun runner(
-        runnerFor: (Machine) -> CommandRunner = registry::runner,
+        runnerFor: (Machine) -> CommandRunner = { m -> if (m == FAKE) LocalRunner() else registry.runner(m) },
         pollIntervalMs: Long = 200,
         maxBackoffMs: Long = 800,
         stageOutRetryMs: Long = 2_000,
@@ -144,6 +165,9 @@ private class Env(val dir: File, sources: Map<String, File>, ctl: Path) {
         output = Location(Machine.Local, output.path),
         createdAt = System.currentTimeMillis(),
     ).also(store::upsert)
+
+    /** Source here, worker [FAKE]: the job is staged in and out. */
+    fun pulledJob(input: File, preset: Preset = FAST) = job(input, preset).copy(worker = FAKE).also(store::upsert)
 
     fun jobDir(job: Job) = File("$home/tmp-home/tc/${job.id}")
 
@@ -193,7 +217,7 @@ class JobRunnerSpec : FunSpec({
         val e = env(name to shortClip)
         val input = e.inputs.getValue(name)
         val job = e.job(input)
-        val result = e.runner().execute(job, e::record) { false }
+        val result = e.runner().runToRest(job, e::record) { false }
 
         result.state shouldBe JobState.AwaitingReview
         result.encodePid shouldBe null
@@ -212,7 +236,7 @@ class JobRunnerSpec : FunSpec({
         val e = env("in.mkv" to shortClip)
         val input = e.inputs.getValue("in.mkv")
         val job = e.job(input, Preset("bad", listOf("-c:v", "doesnotexist")))
-        val result = e.runner().execute(job, e::record) { false }
+        val result = e.runner().runToRest(job, e::record) { false }
 
         result.state shouldBe JobState.Failed
         result.error.shouldNotBeNull() shouldContain "ffmpeg exited"
@@ -228,9 +252,9 @@ class JobRunnerSpec : FunSpec({
         val input = e.inputs.getValue("in.mkv")
         val job = e.job(input)
         val out = File(job.output.path).apply { parentFile.mkdirs(); writeBytes(byteArrayOf(1, 2, 3)) }
-        val kept = e.runner().execute(job, e::record) { false }
+        val kept = e.runner().runToRest(job, e::record) { false }
 
-        kept.state shouldBe JobState.Encoding
+        kept.state shouldBe JobState.Encoded
         kept.encodePid.shouldNotBeNull()
         kept.error.shouldNotBeNull() shouldBe "output exists: ${out.path} — move or delete it; retrying automatically"
         e.store.get(job.id) shouldBe kept
@@ -240,7 +264,7 @@ class JobRunnerSpec : FunSpec({
         input.exists() shouldBe true
 
         out.delete()
-        val result = e.runner().execute(kept, e::record) { false }
+        val result = e.runner().runToRest(kept, e::record) { false }
         result.state shouldBe JobState.AwaitingReview
         result.error shouldBe null
         e.streams(out) shouldBe 2
@@ -270,9 +294,9 @@ class JobRunnerSpec : FunSpec({
                 }
             }
         })
-        val kept = runner.execute(job, e::record) { false }
+        val kept = runner.runToRest(job, e::record) { false }
 
-        kept.state shouldBe JobState.Encoding
+        kept.state shouldBe JobState.Encoded
         kept.error.shouldNotBeNull() shouldStartWith "output exists: ${out.path}"
         out.readBytes().toList() shouldBe listOf<Byte>(1, 2, 3)
         File(e.jobDir(job), "out.mkv").exists() shouldBe true
@@ -282,8 +306,8 @@ class JobRunnerSpec : FunSpec({
         Files.copy(atCrash.toPath(), jobsFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         val crashed = JobStore(jobsFile).get(job.id)!!
         crashed.finalMoveStarted shouldBe false
-        val again = e.runner().execute(crashed, e::record) { false }
-        again.state shouldBe JobState.Encoding
+        val again = e.runner().runToRest(crashed, e::record) { false }
+        again.state shouldBe JobState.Encoded
         out.readBytes().toList() shouldBe listOf<Byte>(1, 2, 3)
         File(e.jobDir(job), "out.mkv").exists() shouldBe true
     }
@@ -296,16 +320,16 @@ class JobRunnerSpec : FunSpec({
                 if (args.take(2) == listOf("mv", "-n")) CommandResult(1, "", "mv: cannot move: Permission denied") else null
             }
         })
-        val kept = runner.execute(job, e::record) { false }
+        val kept = runner.runToRest(job, e::record) { false }
 
-        kept.state shouldBe JobState.Encoding
+        kept.state shouldBe JobState.Encoded
         kept.encodePid.shouldNotBeNull()
         kept.error shouldBe "final move failed: mv: cannot move: Permission denied — retrying automatically"
         kept.finalMoveStarted shouldBe false
         File(e.jobDir(job), "out.mkv").exists() shouldBe true
         File(job.output.path).parentFile.listFiles()!!.filter { ".partial" in it.name }.shouldBeEmpty()
 
-        e.runner().execute(kept, e::record) { false }.state shouldBe JobState.AwaitingReview
+        e.runner().runToRest(kept, e::record) { false }.state shouldBe JobState.AwaitingReview
         e.streams(File(job.output.path)) shouldBe 2
     }
 
@@ -318,10 +342,10 @@ class JobRunnerSpec : FunSpec({
             calls++
             throw IOException("No space left on device")
         }
-        val kept = runner.execute(job, e::record) { false }
+        val kept = runner.runToRest(job, e::record) { false }
 
         calls shouldBe 5
-        kept.state shouldBe JobState.Encoding
+        kept.state shouldBe JobState.Encoded
         kept.encodePid.shouldNotBeNull()
         kept.error.shouldNotBeNull() shouldContain "No space left on device"
         File(e.jobDir(job), "out.mkv").exists() shouldBe true
@@ -333,7 +357,7 @@ class JobRunnerSpec : FunSpec({
         val encoding = CompletableDeferred<Unit>()
         val runner = e.runner()
         val run = launch(Dispatchers.Default) {
-            runner.execute(job, { p -> e.record(p); if (p.phase == JobState.Encoding) encoding.complete(Unit) }) { true }
+            runner.runToRest(job, { p -> e.record(p); if (p.phase == JobState.Encoding) encoding.complete(Unit) }) { true }
         }
         var pid: Long? = null
         try {
@@ -359,7 +383,7 @@ class JobRunnerSpec : FunSpec({
         val encoding = CompletableDeferred<Unit>()
         val runner = e.runner()
         val run = launch(Dispatchers.Default) {
-            runner.execute(job, { p -> e.record(p); if (p.phase == JobState.Encoding) encoding.complete(Unit) }) { false }
+            runner.runToRest(job, { p -> e.record(p); if (p.phase == JobState.Encoding) encoding.complete(Unit) }) { false }
         }
         var pid: Long? = null
         try {
@@ -371,7 +395,7 @@ class JobRunnerSpec : FunSpec({
             alive(pid) shouldBe true
             e.jobDir(job).exists() shouldBe true
 
-            val result = e.runner().execute(saved, e::record) { false }
+            val result = e.runner().runToRest(saved, e::record) { false }
             result.state shouldBe JobState.AwaitingReview
             File(job.output.path).exists() shouldBe true
             e.keptForReview(job)
@@ -388,7 +412,7 @@ class JobRunnerSpec : FunSpec({
         val dead = ProcessBuilder("true").start().also { it.waitFor() }.pid()
         val job = base.copy(state = JobState.Encoding, workerJobDir = jobDir.path, encodePid = dead, inputDurationSec = 2.0)
         e.store.upsert(job)
-        val result = e.runner().execute(job, e::record) { false }
+        val result = e.runner().runToRest(job, e::record) { false }
 
         result.state shouldBe JobState.Failed
         result.error.shouldNotBeNull() shouldContain "disappeared"
@@ -408,7 +432,7 @@ class JobRunnerSpec : FunSpec({
                 null
             }
         })
-        val result = runner.execute(job, e::record) { false }
+        val result = runner.runToRest(job, e::record) { false }
 
         failures shouldBe 2
         e.seen.any { it.reconnecting } shouldBe true
@@ -428,7 +452,7 @@ class JobRunnerSpec : FunSpec({
                 null
             }
         })
-        val run = launch(Dispatchers.Default) { runner.execute(job, e::record) { false } }
+        val run = launch(Dispatchers.Default) { runner.runToRest(job, e::record) { false } }
         withTimeout(10_000) { blocked.await() }
         run.cancelAndJoin()
         val saved = e.store.get(job.id)!!
@@ -448,7 +472,7 @@ class JobRunnerSpec : FunSpec({
         }
         val encoding = CompletableDeferred<Unit>()
         val run = launch(Dispatchers.Default) {
-            e.runner(runnerFor).execute(job, { p -> if (p.phase == JobState.Encoding) encoding.complete(Unit) }) { true }
+            e.runner(runnerFor).runToRest(job, { p -> if (p.phase == JobState.Encoding) encoding.complete(Unit) }) { true }
         }
         var pid: Long? = null
         try {
@@ -495,7 +519,7 @@ class JobRunnerSpec : FunSpec({
             }
         })
         try {
-            val result = runner.execute(job, e::record) { false }
+            val result = runner.runToRest(job, e::record) { false }
             val started = pid.shouldNotBeNull()
             result.state shouldBe JobState.Failed
             result.error shouldBe "could not start ffmpeg: encoder did not start"
@@ -525,7 +549,7 @@ class JobRunnerSpec : FunSpec({
         }
         var pid: Long? = null
         try {
-            val result = e.runner(runnerFor).execute(job, e::record) { false }
+            val result = e.runner(runnerFor).runToRest(job, e::record) { false }
             pid = File(e.jobDir(job), "ffmpeg.pid").readText().trim().toLong()
             result.state shouldBe JobState.Failed
             result.error.shouldNotBeNull() shouldStartWith "could not start ffmpeg"
@@ -595,7 +619,7 @@ class JobRunnerSpec : FunSpec({
         try {
             val job = base.copy(state = JobState.Encoding, workerJobDir = jobDir.path, encodePid = stranger.pid())
             e.store.upsert(job)
-            val result = e.runner().execute(job, e::record) { false }
+            val result = e.runner().runToRest(job, e::record) { false }
             result.state shouldBe JobState.Failed
             result.error.shouldNotBeNull() shouldContain "disappeared"
             stranger.isAlive shouldBe true
@@ -648,7 +672,7 @@ class JobRunnerSpec : FunSpec({
             }
             real.copy(id, from, to, move, p)
         }
-        val result = runner.execute(job, e::record) { false }
+        val result = runner.runToRest(job, e::record) { false }
 
         calls shouldBe 3
         e.seen.any { it.phase == JobState.StagingOut && it.reconnecting } shouldBe true
@@ -657,7 +681,7 @@ class JobRunnerSpec : FunSpec({
         File(job.output.path).parentFile.listFiles()!!.filter { ".partial" in it.name }.shouldBeEmpty()
     }
 
-    test("stage-out still failing after 5 attempts keeps the encode: Encoding + pid, job dir kept; re-run completes") {
+    test("stage-out still failing after 5 attempts keeps the encode: Encoded + pid, job dir kept; re-run completes") {
         val e = env("in.mkv" to shortClip)
         val job = e.job(e.inputs.getValue("in.mkv"))
         var calls = 0
@@ -667,10 +691,10 @@ class JobRunnerSpec : FunSpec({
             File(to.path).apply { parentFile.mkdirs(); writeText("half") }
             throw TransferException("connection reset")
         }
-        val kept = runner.execute(job, e::record) { false }
+        val kept = runner.runToRest(job, e::record) { false }
 
         calls shouldBe 5
-        kept.state shouldBe JobState.Encoding
+        kept.state shouldBe JobState.Encoded
         kept.encodePid.shouldNotBeNull()
         kept.error.shouldNotBeNull() shouldContain "stage out failed"
         e.store.get(job.id) shouldBe kept
@@ -678,7 +702,7 @@ class JobRunnerSpec : FunSpec({
         File(job.output.path).parentFile.listFiles()!!.filter { ".partial" in it.name }.shouldBeEmpty()
         e.seen.any { it.phase == JobState.StagingOut && it.reconnecting } shouldBe true
 
-        val result = e.runner().execute(kept, e::record) { false }
+        val result = e.runner().runToRest(kept, e::record) { false }
         result.state shouldBe JobState.AwaitingReview
         result.error shouldBe null
         e.streams(File(job.output.path)) shouldBe 2
@@ -701,7 +725,7 @@ class JobRunnerSpec : FunSpec({
                 }
             },
         )
-        val result = runner.execute(job, e::record) { false }
+        val result = runner.runToRest(job, e::record) { false }
 
         failures shouldBe 2
         result.state shouldBe JobState.AwaitingReview
@@ -727,7 +751,7 @@ class JobRunnerSpec : FunSpec({
                 }
             },
         )
-        val result = runner.execute(job, e::record) { false }
+        val result = runner.runToRest(job, e::record) { false }
 
         dropped shouldBe true
         result.state shouldBe JobState.AwaitingReview
@@ -745,7 +769,7 @@ class JobRunnerSpec : FunSpec({
                 null
             }
         })
-        val result = runner.execute(job, e::record) { false }
+        val result = runner.runToRest(job, e::record) { false }
 
         result.state shouldBe JobState.AwaitingReview
         result.cleanupPending shouldBe false
@@ -792,7 +816,7 @@ class JobRunnerSpec : FunSpec({
         }
     }
 
-    test("shutdown during stage-out keeps the encode: persisted Encoding with pid, re-attach stages out again") {
+    test("shutdown during stage-out keeps the encode: persisted Encoded with pid, re-attach stages out again") {
         val e = env("in.mkv" to shortClip)
         val job = e.job(e.inputs.getValue("in.mkv"))
         val real = Transfer(e.registry, { true }, { File(e.hopRoot, it).path })
@@ -804,23 +828,23 @@ class JobRunnerSpec : FunSpec({
             inStageOut.complete(Unit)
             awaitCancellation()
         }
-        val run = launch(Dispatchers.Default) { runner.execute(job, e::record) { false } }
+        val run = launch(Dispatchers.Default) { runner.runToRest(job, e::record) { false } }
         withTimeout(30_000) { inStageOut.await() }
         run.cancelAndJoin()
 
         val saved = e.store.get(job.id)!!
-        saved.state shouldBe JobState.Encoding
+        saved.state shouldBe JobState.Encoded
         saved.encodePid.shouldNotBeNull()
         File(e.jobDir(job), "out.mkv").exists() shouldBe true
         File(job.output.path).parentFile.listFiles()!!.filter { ".partial" in it.name }.shouldBeEmpty()
 
-        val result = e.runner().execute(saved, e::record) { false }
+        val result = e.runner().runToRest(saved, e::record) { false }
         result.state shouldBe JobState.AwaitingReview
         e.streams(File(job.output.path)) shouldBe 2
         e.keptForReview(job)
     }
 
-    test("crash mid-copy during stage-out: reload as Encoding, re-attach replaces the stale partial") {
+    test("crash mid-copy during stage-out: reload as Encoded, stage-out replaces the stale partial") {
         val e = env("in.mkv" to shortClip)
         val base = e.job(e.inputs.getValue("in.mkv"))
         val jobDir = e.jobDir(base).apply { mkdirs() }
@@ -835,9 +859,9 @@ class JobRunnerSpec : FunSpec({
             ),
         )
         val reloaded = JobStore(e.dir.toPath().resolve("jobs.json")).get(base.id)!!
-        reloaded.state shouldBe JobState.Encoding
+        reloaded.state shouldBe JobState.Encoded
 
-        val result = e.runner().execute(reloaded, e::record) { false }
+        val result = e.runner().runToRest(reloaded, e::record) { false }
         result.state shouldBe JobState.AwaitingReview
         File(base.output.path).readBytes().contentEquals(shortClip.readBytes()) shouldBe true
         partial.exists() shouldBe false
@@ -859,13 +883,163 @@ class JobRunnerSpec : FunSpec({
             ),
         )
         val reloaded = JobStore(e.dir.toPath().resolve("jobs.json")).get(base.id)!!
-        reloaded.state shouldBe JobState.Encoding
+        reloaded.state shouldBe JobState.Encoded
         reloaded.finalMoveStarted shouldBe true
 
-        val result = e.runner().execute(reloaded, e::record) { false }
+        val result = e.runner().runToRest(reloaded, e::record) { false }
         result.state shouldBe JobState.AwaitingReview
         final.readBytes().contentEquals(shortClip.readBytes()) shouldBe true
         e.keptForReview(base)
+    }
+
+    test("pulled job: stage-in phase ends Staged with the probed input in the job dir, no encode started") {
+        val e = env("in.mkv" to shortClip)
+        val job = e.pulledJob(e.inputs.getValue("in.mkv"))
+        val r = e.runner().apply { copy = localCopy }
+        val staged = r.execute(job, e::record) { false }
+
+        staged.state shouldBe JobState.Staged
+        staged.encodePid shouldBe null
+        staged.inputDurationSec.shouldNotBeNull()
+        File(e.jobDir(job), "in.mkv").readBytes().contentEquals(shortClip.readBytes()) shouldBe true
+        File(e.jobDir(job), "out.mkv").exists() shouldBe false
+        e.store.get(job.id) shouldBe staged
+        e.seen.none { it.phase == JobState.Encoding } shouldBe true
+    }
+
+    test("encode phase from Staged ends Encoded with pid and out.<ext> kept; stage-out phase reaches AwaitingReview") {
+        val e = env("in.mkv" to shortClip)
+        val job = e.pulledJob(e.inputs.getValue("in.mkv"))
+        val r = e.runner().apply { copy = localCopy }
+        val staged = r.execute(job, e::record) { false }
+
+        val encoded = r.execute(staged, e::record) { false }
+        encoded.state shouldBe JobState.Encoded
+        encoded.encodePid.shouldNotBeNull()
+        encoded.error shouldBe null
+        e.store.get(job.id) shouldBe encoded
+        File(e.jobDir(job), "out.mkv").exists() shouldBe true
+        File(job.output.path).exists() shouldBe false
+
+        val done = r.execute(encoded, e::record) { false }
+        done.state shouldBe JobState.AwaitingReview
+        e.streams(File(job.output.path)) shouldBe 2
+        // Not a local worker: nothing is kept for review, the job dir is gone.
+        e.jobDir(job).exists() shouldBe false
+        done.reviewCopy shouldBe null
+    }
+
+    test("Review Focus 1: Staged job whose staged input vanished -> Failed 'staged input missing', no ffmpeg launched") {
+        val e = env("in.mkv" to shortClip)
+        val job = e.pulledJob(e.inputs.getValue("in.mkv"))
+        var launches = 0
+        val r = e.runner(runnerFor = { m ->
+            if (m == FAKE) SeamRunner(LocalRunner()) { args -> if (isLaunchCall(args)) launches++; null } else e.registry.runner(m)
+        }).apply { copy = localCopy }
+        val staged = r.execute(job, e::record) { false }
+        File(e.jobDir(job), "in.mkv").delete()
+
+        val result = r.execute(staged, e::record) { false }
+        result.state shouldBe JobState.Failed
+        result.error.shouldNotBeNull() shouldContain "staged input missing"
+        launches shouldBe 0
+        e.jobDir(job).exists() shouldBe false
+    }
+
+    test("Review Focus 5: shutdown at the start of an encode / stage-out phase leaves Staged / Encoded and their files") {
+        val e = env("in.mkv" to shortClip)
+        val job = e.pulledJob(e.inputs.getValue("in.mkv"))
+        val staged = e.runner().apply { copy = localCopy }.execute(job, e::record) { false }
+        val stagedInput = File(e.jobDir(job), "in.mkv")
+
+        val blocked = CompletableDeferred<Unit>()
+        val blocking = e.runner(runnerFor = { m ->
+            val real = if (m == FAKE) LocalRunner() else e.registry.runner(m)
+            SeamRunner(real) { args ->
+                if (args.firstOrNull() == "test") {
+                    blocked.complete(Unit)
+                    awaitCancellation()
+                }
+                null
+            }
+        }).apply { copy = localCopy }
+        val run = launch(Dispatchers.Default) { blocking.execute(staged, e::record) { false } }
+        withTimeout(10_000) { blocked.await() }
+        run.cancelAndJoin()
+        e.store.get(job.id) shouldBe staged
+        stagedInput.exists() shouldBe true
+
+        val encoded = e.runner().apply { copy = localCopy }.execute(staged, e::record) { false }
+        encoded.state shouldBe JobState.Encoded
+        val blocked2 = CompletableDeferred<Unit>()
+        val blocking2 = e.runner(runnerFor = { m ->
+            val real = if (m == FAKE) LocalRunner() else e.registry.runner(m)
+            SeamRunner(real) { args ->
+                if (args.firstOrNull() == "test") {
+                    blocked2.complete(Unit)
+                    awaitCancellation()
+                }
+                null
+            }
+        }).apply { copy = localCopy }
+        val run2 = launch(Dispatchers.Default) { blocking2.execute(encoded, e::record) { false } }
+        withTimeout(10_000) { blocked2.await() }
+        run2.cancelAndJoin()
+        val saved = e.store.get(job.id)!!
+        saved.state shouldBe JobState.Encoded
+        saved.encodePid shouldBe encoded.encodePid
+        File(e.jobDir(job), "out.mkv").exists() shouldBe true
+        File(job.output.path).parentFile.listFiles().orEmpty().filter { ".partial" in it.name }.shouldBeEmpty()
+
+        e.runner().apply { copy = localCopy }.execute(saved, e::record) { false }.state shouldBe JobState.AwaitingReview
+    }
+
+    test("user cancel of an encode phase started from Staged kills ffmpeg and removes the job dir -> Cancelled") {
+        val e = env("long.mkv" to longClip)
+        val job = e.pulledJob(e.inputs.getValue("long.mkv"), SLOW_SHORT)
+        val r = e.runner().apply { copy = localCopy }
+        val staged = r.execute(job, e::record) { false }
+        val encoding = CompletableDeferred<Unit>()
+        val run = launch(Dispatchers.Default) {
+            r.execute(staged, { p -> if (p.phase == JobState.Encoding) encoding.complete(Unit) }) { true }
+        }
+        var pid: Long? = null
+        try {
+            withTimeout(30_000) { encoding.await() }
+            pid = e.store.get(job.id)!!.encodePid.shouldNotBeNull()
+            run.cancelAndJoin()
+            val saved = e.store.get(job.id)!!
+            saved.state shouldBe JobState.Cancelled
+            saved.cleanupPending shouldBe false
+            e.jobDir(job).exists() shouldBe false
+            diesWithin(pid) shouldBe true
+        } finally {
+            run.cancel()
+            killPid(pid)
+        }
+    }
+
+    test("Review Focus 4: a pre-upgrade kept encode (Encoding + pid + error) re-attaches, ends Encoded, then AwaitingReview") {
+        val e = env("in.mkv" to shortClip)
+        val base = e.job(e.inputs.getValue("in.mkv"))
+        val jobDir = e.jobDir(base).apply { mkdirs() }
+        shortClip.copyTo(File(jobDir, "out.mkv"))
+        File(jobDir, "exit.code").writeText("0\n")
+        val dead = ProcessBuilder("true").start().also { it.waitFor() }.pid()
+        val kept = base.copy(
+            state = JobState.Encoding, workerJobDir = jobDir.path, encodePid = dead, inputDurationSec = 2.0,
+            error = "stage out failed (encode kept, will retry): connection reset",
+        ).also(e.store::upsert)
+        val reloaded = JobStore(e.dir.toPath().resolve("jobs.json")).get(base.id)!!
+        reloaded shouldBe kept
+
+        val encoded = e.runner().execute(reloaded, e::record) { false }
+        encoded.state shouldBe JobState.Encoded
+        encoded.encodePid shouldBe dead
+        val result = e.runner().execute(encoded, e::record) { false }
+        result.state shouldBe JobState.AwaitingReview
+        result.error shouldBe null
+        File(base.output.path).readBytes().contentEquals(shortClip.readBytes()) shouldBe true
     }
 
     context("remote worker").config(enabledIf = { sshHost != null }) {
@@ -898,7 +1072,7 @@ class JobRunnerSpec : FunSpec({
         test("remote worker, local source -> AwaitingReview, remote job dir gone") {
             val (e, runner) = remoteEnv()
             val job = e.remoteJob(e.inputs.getValue("short.mkv"), FAST)
-            val result = runner.execute(job, e::record) { false }
+            val result = runner.runToRest(job, e::record) { false }
             result.state shouldBe JobState.AwaitingReview
             e.streams(File(job.output.path)) shouldBe 2
             e.remoteExists(result.workerJobDir.shouldNotBeNull()) shouldBe false
@@ -917,7 +1091,7 @@ class JobRunnerSpec : FunSpec({
             val job = e.job(e.inputs.getValue("short.mkv"))
                 .copy(source = Location(host, src), output = Location(host, out)).also(e.store::upsert)
 
-            val result = runner.execute(job, e::record) { false }
+            val result = runner.runToRest(job, e::record) { false }
 
             result.state shouldBe JobState.AwaitingReview
             File(result.reviewCopy.shouldNotBeNull()).let {
@@ -935,7 +1109,7 @@ class JobRunnerSpec : FunSpec({
             val job = e.remoteJob(e.inputs.getValue("long.mkv"), SLOW)
             val encoding = CompletableDeferred<Unit>()
             val run = launch(Dispatchers.Default) {
-                runner.execute(job, { p -> if (p.phase == JobState.Encoding) encoding.complete(Unit) }) { true }
+                runner.runToRest(job, { p -> if (p.phase == JobState.Encoding) encoding.complete(Unit) }) { true }
             }
             var pid: Long? = null
             try {
@@ -958,7 +1132,7 @@ class JobRunnerSpec : FunSpec({
             val job = e.remoteJob(e.inputs.getValue("long.mkv"), SLOW_SHORT)
             val encoding = CompletableDeferred<Unit>()
             val run = launch(Dispatchers.Default) {
-                runner.execute(job, { p -> if (p.phase == JobState.Encoding) encoding.complete(Unit) }) { false }
+                runner.runToRest(job, { p -> if (p.phase == JobState.Encoding) encoding.complete(Unit) }) { false }
             }
             var pid: Long? = null
             try {
@@ -969,7 +1143,7 @@ class JobRunnerSpec : FunSpec({
                 saved.state shouldBe JobState.Encoding
                 e.remoteAlive(pid) shouldBe true
 
-                val result = runner.execute(saved, e::record) { false }
+                val result = runner.runToRest(saved, e::record) { false }
                 result.state shouldBe JobState.AwaitingReview
                 File(job.output.path).exists() shouldBe true
                 e.remoteExists(saved.workerJobDir.shouldNotBeNull()) shouldBe false
