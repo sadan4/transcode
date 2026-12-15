@@ -738,6 +738,23 @@ private fun ColumnScope.GeneralSection(model: AppModel) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Switch(
+            checked = settings.verifyAudio,
+            onCheckedChange = { c -> model.settings.update { it.copy(verifyAudio = c) } },
+        )
+        Column {
+            Text("Verify audio levels")
+            Text(
+                "Checks also compare the audio level of every track over time; both files are decoded in full, so checks take longer",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Switch(
             checked = settings.removeReplaced,
             onCheckedChange = { c -> model.settings.update { it.copy(removeReplaced = c) } },
         )

@@ -90,12 +90,6 @@ fun ReviewPanel(
     var audio by remember(job.id) { mutableStateOf<AudioState>(AudioState.Idle) }
     var audioJob by remember(job.id) { mutableStateOf<CoroutineJob?>(null) }
 
-    LaunchedEffect(job.id) {
-        val input = model.ffprobe.probe(job.source).getOrNull()
-        val output = model.ffprobe.probe(job.output).getOrNull()
-        data = ReviewData(input, output, model.reviewActions.report(job))
-    }
-
     /** Runs [block], showing any failure inline. */
     fun act(
         durable: Boolean = false,
@@ -145,6 +139,15 @@ fun ReviewPanel(
             }
     }
 
+    LaunchedEffect(job.id) {
+        // With audio verification on, the levels are measured in view (with progress and the
+        // timeline) rather than holding up the probe report.
+        if (model.settings.settings.value.verifyAudio) analyseAudio()
+        val input = model.ffprobe.probe(job.source).getOrNull()
+        val output = model.ffprobe.probe(job.output).getOrNull()
+        data = ReviewData(input, output, model.reviewActions.report(job, includeAudio = false))
+    }
+
     ReviewDialog(
         modifier = modifier,
         wide = audio !is AudioState.Idle,
@@ -185,7 +188,11 @@ fun ReviewPanel(
                             style = MaterialTheme.typography.titleSmall,
                         )
                         if (r.issues.isEmpty()) {
-                            Text("No issues found", style = MaterialTheme.typography.bodySmall)
+                            // The audio verdict is the timeline's, below.
+                            Text(
+                                if (audio is AudioState.Idle) "No issues found" else "Duration, streams and size match",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
                         r.issues.forEach {
                             Text(

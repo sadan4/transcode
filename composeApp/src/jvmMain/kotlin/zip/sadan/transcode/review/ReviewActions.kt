@@ -47,23 +47,37 @@ class ReviewActions(
     private val timelines = ConcurrentHashMap<String, AudioTimeline>()
     private val locks = ConcurrentHashMap<String, Mutex>()
 
-    suspend fun report(job: Job): Result<VerifyReport> {
-        reports[job.id]?.let {
-            return Result.success(it)
-        }
-        val input =
-            ffprobe.probe(job.source).getOrElse {
-                return Result.failure(
-                    RuntimeException("probe of original failed: ${it.message}", it),
-                )
+    /**
+     * Probe comparison of original and output, plus the audio level comparison of
+     * [audioTimeline] when [includeAudio] (by default [zip.sadan.transcode.store.Settings.verifyAudio]).
+     * An audio check that fails is an issue, never a pass. [onAudioProgress] gets 0..1.
+     */
+    suspend fun report(
+        job: Job,
+        includeAudio: Boolean = settings.settings.value.verifyAudio,
+        onAudioProgress: (Double) -> Unit = {},
+    ): Result<VerifyReport> {
+        val base =
+            reports[job.id] ?: run {
+                val input =
+                    ffprobe.probe(job.source).getOrElse {
+                        return Result.failure(
+                            RuntimeException("probe of original failed: ${it.message}", it),
+                        )
+                    }
+                val output =
+                    ffprobe.probe(job.output).getOrElse {
+                        return Result.failure(RuntimeException("probe of output failed: ${it.message}", it))
+                    }
+                Verify.compare(input, output).also { reports[job.id] = it }
             }
-        val output =
-            ffprobe.probe(job.output).getOrElse {
-                return Result.failure(RuntimeException("probe of output failed: ${it.message}", it))
-            }
-        val report = Verify.compare(input, output)
-        reports[job.id] = report
-        return Result.success(report)
+        if (!includeAudio) return Result.success(base)
+        val audioIssues =
+            audioTimeline(job, onAudioProgress).fold(
+                { t -> t.comparison.regions.map(VerifyIssue::AudioMismatch) },
+                { e -> listOf(VerifyIssue.AudioCheckFailed(e.message ?: e.toString())) },
+            )
+        return Result.success(base.copy(issues = base.issues + audioIssues))
     }
 
     /**

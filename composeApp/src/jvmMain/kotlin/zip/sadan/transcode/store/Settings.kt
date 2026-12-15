@@ -21,6 +21,11 @@ data class Settings(
     val autoAccept: Boolean = false,
     /** Drops a job from the queue once its original is replaced. */
     val removeReplaced: Boolean = false,
+    /**
+     * Verification also measures and compares the audio levels of every track (decodes the
+     * original and the output in full).
+     */
+    val verifyAudio: Boolean = false,
     /** Order of the queue screen's groups; see [QueueGroup.normalize] for lists missing a group. */
     val queueOrder: List<QueueGroup> = QueueGroup.DEFAULT_ORDER,
     /** Shows a tray icon; minimizing hides the window to it. */

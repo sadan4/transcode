@@ -3,6 +3,7 @@ package zip.sadan.transcode.review
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -21,6 +22,7 @@ import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.probe.Ffprobe
 import zip.sadan.transcode.store.JobStore
+import zip.sadan.transcode.store.MachineSettings
 import zip.sadan.transcode.store.SettingsStore
 import java.io.File
 import java.nio.file.Files
@@ -232,6 +234,47 @@ class ReviewActionsSpec :
             f.actions.report(job).getOrThrow().issues.any {
                 it is VerifyIssue.StreamCountMismatch
             } shouldBe true
+            f.actions.onFinished(job)
+            f.store.get("j1")!!.state shouldBe JobState.AwaitingReview
+            f.source.exists() shouldBe true
+            f.cleanup()
+        }
+
+        test("verifyAudio with a clean output adds no issues and still auto-accepts") {
+            val f = Fixture()
+            f.clean()
+            f.settings.update { it.copy(autoAccept = true, verifyAudio = true) }
+            val job = f.job()
+            f.actions
+                .report(job)
+                .getOrThrow()
+                .issues shouldBe emptyList()
+            f.actions.onFinished(job)
+            f.store.get("j1")!!.state shouldBe JobState.Accepted
+            f.cleanup()
+        }
+
+        test("verifyAudio with a failing audio check blocks auto-accept") {
+            val f = Fixture()
+            f.clean()
+            f.settings.update {
+                it.copy(
+                    autoAccept = true,
+                    verifyAudio = true,
+                    machines = listOf(MachineSettings(Machine.Local, ffmpeg = f.dir.resolve("no-ffmpeg").toString())),
+                )
+            }
+            val job = f.job()
+            f.actions
+                .report(job, includeAudio = false)
+                .getOrThrow()
+                .issues shouldBe emptyList()
+            f.actions
+                .report(job)
+                .getOrThrow()
+                .issues
+                .single()
+                .shouldBeInstanceOf<VerifyIssue.AudioCheckFailed>()
             f.actions.onFinished(job)
             f.store.get("j1")!!.state shouldBe JobState.AwaitingReview
             f.source.exists() shouldBe true

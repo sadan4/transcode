@@ -8,6 +8,8 @@ import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.floats.plusOrMinus
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldEndWith
+import io.kotest.matchers.string.shouldStartWith
 import zip.sadan.transcode.Preset
 import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobState
@@ -171,6 +173,29 @@ class AudioLevelsSpec :
                 r.startSec shouldBe (1.0 plusOrMinus 0.5)
                 r.endSec shouldBe (2.0 plusOrMinus 0.5)
                 actions.audioTimeline(job).getOrThrow() shouldBe t
+
+                actions
+                    .report(job)
+                    .getOrThrow()
+                    .issues
+                    .filterIsInstance<VerifyIssue.AudioMismatch>()
+                    .shouldBeEmpty()
+                settings.update { it.copy(verifyAudio = true) }
+                val audioIssues =
+                    actions
+                        .report(job)
+                        .getOrThrow()
+                        .issues
+                        .filterIsInstance<VerifyIssue.AudioMismatch>()
+                audioIssues.single().region shouldBe r
+                audioIssues.single().message shouldStartWith "audio a:1 0:00:0"
+                audioIssues.single().message shouldEndWith ": ${r.message}"
+                actions
+                    .report(job, includeAudio = false)
+                    .getOrThrow()
+                    .issues
+                    .filterIsInstance<VerifyIssue.AudioMismatch>()
+                    .shouldBeEmpty()
             }
         }
     })

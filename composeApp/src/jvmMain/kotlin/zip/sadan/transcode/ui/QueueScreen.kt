@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -223,11 +224,14 @@ private fun BulkAcceptDialog(
     val jobs = remember { chosen }
     var reports by remember { mutableStateOf<Map<String, Result<VerifyReport>>>(emptyMap()) }
     var includeAnyway by remember { mutableStateOf(emptySet<String>()) }
+    // Audio progress of the job being verified; only reported when audio verification is on.
+    var current by remember { mutableDoubleStateOf(0.0) }
     LaunchedEffect(Unit) {
         for (j in jobs) {
+            current = 0.0
             val r =
                 try {
-                    model.reviewActions.report(j)
+                    model.reviewActions.report(j) { current = it }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -251,7 +255,10 @@ private fun BulkAcceptDialog(
                     "Each original is permanently replaced by its encode. Jobs with verification issues are left out unless you include them.",
                 )
                 if (loading) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        progress = { ((reports.size + current) / jobs.size).toFloat().coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Text(
                         "Verifying ${reports.size} of ${jobs.size}…",
                         style = MaterialTheme.typography.bodySmall,
