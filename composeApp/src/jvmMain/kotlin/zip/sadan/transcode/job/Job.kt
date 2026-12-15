@@ -73,6 +73,11 @@ data class Job(
      * that cleanup is done the scheduler rebinds it to this worker.
      */
     val pendingWorker: Machine? = null,
+    /**
+     * Audio tracks (`a:N` of the source) the job drops on purpose; review does not flag them as
+     * missing.
+     */
+    val removedAudio: List<Int> = emptyList(),
 ) {
     fun withLog(lines: List<String>): Job = copy(log = lines.takeLast(MAX_LOG_LINES))
 

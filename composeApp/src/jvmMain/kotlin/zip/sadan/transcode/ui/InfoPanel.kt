@@ -7,11 +7,16 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
@@ -19,6 +24,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +36,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import zip.sadan.transcode.fs.FileEntry
 import zip.sadan.transcode.probe.ProbeFormat
 import zip.sadan.transcode.probe.ProbeResult
 import zip.sadan.transcode.probe.ProbeStream
@@ -49,6 +56,8 @@ sealed interface ProbeState {
 
     data class Loaded(
         val result: ProbeResult,
+        /** The browser entry [result] was probed from. */
+        val entry: FileEntry,
     ) : ProbeState
 }
 
@@ -56,6 +65,8 @@ sealed interface ProbeState {
 fun InfoPanel(
     state: ProbeState,
     modifier: Modifier = Modifier,
+    /** Gets the audio tracks (`a:N`) to drop; null hides the Remove tracks button. */
+    onRemoveAudio: ((List<Int>) -> Unit)? = null,
 ) {
     // Lives here, not in Loaded, so the chosen view survives moving between files.
     var raw by remember { mutableStateOf(false) }
@@ -90,7 +101,7 @@ fun InfoPanel(
             }
 
             is ProbeState.Loaded -> {
-                Loaded(state.result, raw, { raw = it }, Modifier.weight(1f))
+                Loaded(state.result, raw, { raw = it }, onRemoveAudio, Modifier.weight(1f))
             }
         }
     }
@@ -136,6 +147,7 @@ private fun ColumnScope.Loaded(
     probe: ProbeResult,
     raw: Boolean,
     onRaw: (Boolean) -> Unit,
+    onRemoveAudio: ((List<Int>) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val name = probe.format.filename?.substringAfterLast('/') ?: "Unnamed file"
@@ -161,14 +173,20 @@ private fun ColumnScope.Loaded(
             if (raw) {
                 Text(probe.rawJson, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             } else {
-                Details(probe)
+                Details(probe, onRemoveAudio)
             }
         }
     }
 }
 
 @Composable
-private fun Details(probe: ProbeResult) {
+private fun Details(
+    probe: ProbeResult,
+    onRemoveAudio: ((List<Int>) -> Unit)?,
+) {
+    // Reset per file: picked indexes only mean something for the file they were picked in.
+    var removing by remember(probe) { mutableStateOf(false) }
+    var picked by remember(probe) { mutableStateOf(emptySet<Int>()) }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Section("File") {
             Card { FieldList(ProbeDetails.overview(probe)) }
@@ -178,8 +196,47 @@ private fun Details(probe: ProbeResult) {
             .entries
             .sortedBy { it.key.ordinal }
             .forEach { [kind, streams] ->
-                Section(kind.heading) {
-                    streams.forEach { StreamCard(it, probe.format) }
+                if (kind != ProbeDetails.Kind.Audio || onRemoveAudio == null) {
+                    Section(kind.heading) {
+                        streams.forEach { StreamCard(it, probe.format) }
+                    }
+                    return@forEach
+                }
+                Section(
+                    kind.heading,
+                    action = {
+                        if (!removing) {
+                            DisableSelection {
+                                TextButton(onClick = { removing = true }) { Text("Remove tracks…") }
+                            }
+                        }
+                    },
+                ) {
+                    // Audio streams keep probe order, so a stream's position here is its a:N.
+                    streams.forEachIndexed { i, s ->
+                        if (removing) {
+                            StreamCard(s, probe.format, i in picked) {
+                                picked = if (it) picked + i else picked - i
+                            }
+                        } else {
+                            StreamCard(s, probe.format)
+                        }
+                    }
+                    if (removing) {
+                        RemoveBar(
+                            picked.size,
+                            all = picked.size == streams.size,
+                            onRemove = {
+                                onRemoveAudio(picked.sorted())
+                                removing = false
+                                picked = emptySet()
+                            },
+                            onCancel = {
+                                removing = false
+                                picked = emptySet()
+                            },
+                        )
+                    }
                 }
             }
     }
@@ -188,15 +245,50 @@ private fun Details(probe: ProbeResult) {
 @Composable
 private fun Section(
     title: String,
+    /** Trailing header content; the header keeps a button's height while it is shown or not. */
+    action: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
+        Row(
+            if (action != null) Modifier.heightIn(min = 48.dp) else Modifier,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            action?.invoke()
+        }
         content()
+    }
+}
+
+@Composable
+private fun RemoveBar(
+    count: Int,
+    all: Boolean,
+    onRemove: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    DisableSelection {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (all) {
+                Text(
+                    "The output will have no audio.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onRemove, enabled = count > 0) {
+                    Text(if (count == 1) "Remove 1 track" else "Remove $count tracks")
+                }
+                TextButton(onClick = onCancel) { Text("Cancel") }
+            }
+        }
     }
 }
 
@@ -217,9 +309,17 @@ private fun Card(content: @Composable () -> Unit) {
 private fun StreamCard(
     s: ProbeStream,
     file: ProbeFormat,
+    checked: Boolean? = null,
+    onCheck: (Boolean) -> Unit = {},
 ) {
     Card {
-        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = if (checked == null) Alignment.Top else Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (checked != null) {
+                DisableSelection { Checkbox(checked, onCheck, Modifier.size(24.dp)) }
+            }
             Text(
                 ProbeDetails.headline(s),
                 Modifier.weight(1f),

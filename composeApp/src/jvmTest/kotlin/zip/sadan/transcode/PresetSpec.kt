@@ -72,4 +72,11 @@ class PresetSpec :
             val stale = Preset("old", listOf("-c:a", "libopus"), b)
             stale.argsFor(ProbeResult(ProbeFormat(), emptyList(), "{}")) shouldBe b.toArgs()
         }
+
+        test("removeAudio stream-copies everything but the picked audio tracks") {
+            val p = Preset.removeAudio("drop", listOf(2, 0, 2))
+            p.args shouldBe listOf("-map", "0", "-map", "-0:a:0", "-map", "-0:a:2", "-c", "copy")
+            p.requiredEncoders() shouldBe emptySet()
+            p.argsFor(ProbeResult(ProbeFormat(), emptyList(), "{}")) shouldBe p.args
+        }
     })

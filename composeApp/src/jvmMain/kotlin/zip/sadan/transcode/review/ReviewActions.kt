@@ -69,7 +69,7 @@ class ReviewActions(
                     ffprobe.probe(job.output).getOrElse {
                         return Result.failure(RuntimeException("probe of output failed: ${it.message}", it))
                     }
-                Verify.compare(input, output).also { reports[job.id] = it }
+                Verify.compare(input, output, job.removedAudio.size).also { reports[job.id] = it }
             }
         if (!includeAudio) return Result.success(base)
         val audioIssues =
@@ -119,7 +119,8 @@ class ReviewActions(
                             }
                         }.map { it.await() }
                 }
-            val timeline = AudioTimeline(src.first, out.first, AudioCompare.compare(src.second, out.second))
+            val [srcProbe, srcLevels] = withoutAudio(src.first, src.second, job.removedAudio)
+            val timeline = AudioTimeline(srcProbe, out.first, AudioCompare.compare(srcLevels, out.second))
             timelines[job.id] = timeline
             Result.success(timeline)
         } catch (e: CancellationException) {
@@ -380,3 +381,19 @@ class AudioTimeline(
     val output: ProbeResult,
     val comparison: AudioComparison,
 )
+
+/**
+ * [probe] and [levels] of an original without the audio tracks at [removed] (`a:N`), so the rest
+ * line up by index with an output that dropped them.
+ */
+internal fun withoutAudio(
+    probe: ProbeResult,
+    levels: LevelSeries,
+    removed: Collection<Int>,
+): Pair<ProbeResult, LevelSeries> {
+    if (removed.isEmpty()) return probe to levels
+    var audio = 0
+    val streams = probe.streams.filterNot { it.codecType == "audio" && audio++ in removed }
+    val tracks = levels.tracks.filterIndexed { i, _ -> i !in removed }
+    return probe.copy(streams = streams) to LevelSeries(tracks)
+}

@@ -55,6 +55,7 @@ import kotlinx.coroutines.launch
 import zip.sadan.transcode.fs.FileEntry
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.probe.Ffprobe
+import zip.sadan.transcode.probe.ProbeResult
 
 @Composable
 fun BrowserScreen(
@@ -62,6 +63,8 @@ fun BrowserScreen(
     ffprobe: Ffprobe,
     modifier: Modifier = Modifier,
     onTranscode: (BrowserState) -> Unit = {},
+    /** Gets the audio tracks (`a:N`) the user picked to drop from the probed file. */
+    onRemoveAudio: (BrowserState, FileEntry, ProbeResult, List<Int>) -> Unit = { _, _, _, _ -> },
 ) {
     val focused by state.focused.collectAsState()
     var probe by remember(state) { mutableStateOf<ProbeState>(ProbeState.Idle) }
@@ -76,11 +79,16 @@ fun BrowserScreen(
         probe = ProbeState.Loading(f.name)
         ffprobe
             .probe(Location(state.machine, f.path), f.size, f.mtimeMs)
-            .onSuccess { probe = ProbeState.Loaded(it) }
+            .onSuccess { probe = ProbeState.Loaded(it, f) }
             .onFailure { probe = ProbeState.Failed(f.name, it.message ?: it.toString()) }
     }
 
     val transcode by rememberUpdatedState(onTranscode)
+    val removeAudio by rememberUpdatedState(onRemoveAudio)
+    val onRemove: ((List<Int>) -> Unit)? =
+        (probe as? ProbeState.Loaded)?.let { loaded ->
+            { picked -> removeAudio(state, loaded.entry, loaded.result, picked) }
+        }
     // Movable so the list keeps its scroll position and the path field its text when the layout
     // switches.
     val browser =
@@ -102,7 +110,7 @@ fun BrowserScreen(
             Row(Modifier.fillMaxSize()) {
                 browser(Modifier.weight(1f).fillMaxHeight())
                 VerticalDivider()
-                InfoPanel(probe, Modifier.width(infoWidth).fillMaxHeight())
+                InfoPanel(probe, Modifier.width(infoWidth).fillMaxHeight(), onRemove)
             }
         } else {
             // Stacked, the panel only gets height the list can spare. The empty placeholder isn't
@@ -113,7 +121,7 @@ fun BrowserScreen(
                 browser(Modifier.weight(1f).fillMaxWidth())
                 if (showInfo) {
                     HorizontalDivider()
-                    InfoPanel(probe, Modifier.height(infoHeight).fillMaxWidth())
+                    InfoPanel(probe, Modifier.height(infoHeight).fillMaxWidth(), onRemove)
                 }
             }
         }

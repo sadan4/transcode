@@ -10,6 +10,8 @@ object Verify {
     fun compare(
         input: ProbeResult,
         output: ProbeResult,
+        /** Audio tracks the job drops on purpose. */
+        removedAudio: Int = 0,
     ): VerifyReport {
         val inputSize = input.format.sizeBytes ?: 0L
         val outputSize = output.format.sizeBytes ?: 0L
@@ -24,7 +26,12 @@ object Verify {
             issues += VerifyIssue.DurationMismatch(inDur, outDur)
         }
 
-        val inCounts = input.streams.groupingBy { it.codecType ?: "unknown" }.eachCount()
+        val inCounts =
+            input.streams
+                .groupingBy { it.codecType ?: "unknown" }
+                .eachCount()
+                .toMutableMap()
+                .apply { computeIfPresent("audio") { _, n -> (n - removedAudio).coerceAtLeast(0) } }
         val outCounts = output.streams.groupingBy { it.codecType ?: "unknown" }.eachCount()
         val types = (inCounts.keys + outCounts.keys).toSet()
         val ordered = KNOWN_TYPES.filter { it in types } + (types - KNOWN_TYPES.toSet()).sorted()

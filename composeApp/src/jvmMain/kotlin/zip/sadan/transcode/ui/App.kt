@@ -35,8 +35,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import zip.sadan.transcode.AppModel
 import zip.sadan.transcode.Preset
+import zip.sadan.transcode.fs.FileEntry
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineStatus
+import zip.sadan.transcode.probe.ProbeResult
 
 internal fun Machine.label() =
     when (this) {
@@ -81,6 +83,18 @@ fun App(
                         preferAuto = model.settings.settings.value.defaultAuto,
                     )
             }
+        }
+
+        val openRemoveAudio = { state: BrowserState, entry: FileEntry, probe: ProbeResult, picked: List<Int> ->
+            form =
+                TranscodeForm(
+                    state.machine,
+                    listOf(entry),
+                    listOf(Preset.removeAudio(ProbeDetails.removeAudioName(probe, picked), picked)),
+                    // A stream copy is cheap: run it where the file is rather than copying it around.
+                    preferredWorker = state.machine,
+                    removedAudio = picked,
+                )
         }
 
         if (showSettings) {
@@ -133,6 +147,7 @@ fun App(
                             selected,
                             statuses[selected.id],
                             openForm,
+                            openRemoveAudio,
                         )
                     }
                     if (showQueue) {
@@ -186,10 +201,16 @@ private fun MachineTab(
     machine: Machine,
     status: MachineStatus?,
     onTranscode: (BrowserState) -> Unit,
+    onRemoveAudio: (BrowserState, FileEntry, ProbeResult, List<Int>) -> Unit,
 ) {
     when {
         machine == Machine.Local -> {
-            BrowserScreen(model.browser(machine), model.ffprobe, onTranscode = onTranscode)
+            BrowserScreen(
+                model.browser(machine),
+                model.ffprobe,
+                onTranscode = onTranscode,
+                onRemoveAudio = onRemoveAudio,
+            )
         }
 
         status is MachineStatus.Online -> {
@@ -197,6 +218,7 @@ private fun MachineTab(
                 model.browser(machine),
                 model.ffprobe,
                 onTranscode = onTranscode,
+                onRemoveAudio = onRemoveAudio,
             )
         }
 

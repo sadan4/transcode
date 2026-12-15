@@ -356,6 +356,22 @@ object ProbeDetails {
         return if (name.isBlank() || name.equals(code, ignoreCase = true)) code else "$name ($code)"
     }
 
+    /**
+     * "Remove audio: Japanese (jpn), track 3" for the audio tracks at [indices] (`a:N`); each named
+     * by language, else title, else its 1-based position among the audio tracks.
+     */
+    fun removeAudioName(
+        p: ProbeResult,
+        indices: List<Int>,
+    ): String {
+        val audio = p.streams.filter { it.codecType == "audio" }
+        return "Remove audio: " +
+            indices.sorted().joinToString(", ") { i ->
+                audio.getOrNull(i)?.let { s -> language(s) ?: s.title?.takeIf { it.isNotBlank() } }
+                    ?: "track ${i + 1}"
+            }
+    }
+
     private fun field(
         label: String,
         value: String?,

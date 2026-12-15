@@ -93,4 +93,15 @@ class VerifySpec :
             Verify.compare(input, out).issues.shouldContainExactly(VerifyIssue.MissingDuration)
             Verify.compare(out, input).issues.shouldContainExactly(VerifyIssue.MissingDuration)
         }
+
+        test("audio tracks removed on purpose are not a count mismatch") {
+            val out = input.copy(streams = input.streams.filter { it.codecType != "audio" })
+            Verify.compare(input, out, removedAudio = 1).issues.shouldBeEmpty()
+        }
+        test("a removed track still in the output is a count mismatch") {
+            Verify
+                .compare(input, input, removedAudio = 1)
+                .issues
+                .shouldContainExactly(VerifyIssue.StreamCountMismatch("audio", 0, 1))
+        }
     })

@@ -142,7 +142,14 @@ fun TranscodeDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text("Transcode ${form.inputs.size} file${if (form.inputs.size == 1) "" else "s"}")
+            val n = form.removedAudio.size
+            Text(
+                if (n > 0) {
+                    "Remove $n audio track${if (n == 1) "" else "s"}"
+                } else {
+                    "Transcode ${form.inputs.size} file${if (form.inputs.size == 1) "" else "s"}"
+                },
+            )
         },
         text = {
             Column(Modifier.width(720.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -159,15 +166,23 @@ fun TranscodeDialog(
                     ) {
                         if (it == null) form.pickAuto() else form.pickWorker(it)
                     }
-                    Picker(
-                        "Preset",
-                        form.preset.name,
-                        settings.presets.ifEmpty { Settings().presets },
-                        { it.name },
-                        { null },
-                    ) {
-                        form.preset = it
+                    if (form.removedAudio.isEmpty()) {
+                        Picker(
+                            "Preset",
+                            form.preset.name,
+                            settings.presets.ifEmpty { Settings().presets },
+                            { it.name },
+                            { null },
+                        ) {
+                            form.preset = it
+                        }
                     }
+                }
+                if (form.removedAudio.isNotEmpty()) {
+                    Text(
+                        "${form.preset.name}. Everything else is copied as is, nothing is re-encoded.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                 }
                 if (workerReason != null) {
                     Text("$workerLabel: $workerReason", color = MaterialTheme.colorScheme.error)
@@ -178,7 +193,9 @@ fun TranscodeDialog(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Expectations(form.expectations(probes), probes.size, form.inputs.size, probing)
+                if (form.removedAudio.isEmpty()) {
+                    Expectations(form.expectations(probes), probes.size, form.inputs.size, probing)
+                }
                 Text(
                     "Each encode is written to a hidden ${OutputPlanner.TEMP_DIR} folder next to its original. Review then replaces the original or deletes the encode.",
                     style = MaterialTheme.typography.bodySmall,

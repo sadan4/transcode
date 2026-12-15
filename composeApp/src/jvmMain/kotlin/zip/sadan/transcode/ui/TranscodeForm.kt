@@ -34,6 +34,11 @@ class TranscodeForm(
      * [preferredWorker]).
      */
     val preferAuto: Boolean = false,
+    /**
+     * Non-empty for a remux that drops these audio tracks (`a:N`) of a single input; [presets] is
+     * then the matching [Preset.removeAudio].
+     */
+    val removedAudio: List<Int> = emptyList(),
 ) {
     var worker: Machine by mutableStateOf(preferredWorker ?: source)
 
@@ -188,6 +193,7 @@ class TranscodeForm(
                 inputSize = byPath.getValue(p.input).size,
                 createdAt = now,
                 auto = auto,
+                removedAudio = removedAudio,
             )
         }
     }

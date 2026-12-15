@@ -178,4 +178,19 @@ class ProbeDetailsSpec :
             formatSampleRate(48_000) shouldBe "48 kHz"
             formatSampleRate(44_100) shouldBe "44.1 kHz"
         }
+
+        test("removeAudioName names tracks by language, then title, then position") {
+            val p =
+                fixture.copy(
+                    streams =
+                        listOf(
+                            ProbeStream(0, codecType = "video"),
+                            ProbeStream(1, codecType = "audio", tags = mapOf("language" to "jpn")),
+                            ProbeStream(2, codecType = "audio", tags = mapOf("title" to "Commentary")),
+                            ProbeStream(3, codecType = "audio", tags = mapOf("language" to "und")),
+                        ),
+                )
+            ProbeDetails.removeAudioName(p, listOf(2, 0, 1)) shouldBe
+                "Remove audio: Japanese (jpn), Commentary, track 3"
+        }
     })

@@ -41,6 +41,20 @@ data class Preset(
             builder: PresetBuilder,
         ) = Preset(name, builder.toArgs(), builder)
 
+        /**
+         * Stream-copies everything except the audio tracks at [audioIndices] (`a:N`, counted
+         * among the source's audio tracks only).
+         */
+        fun removeAudio(
+            name: String,
+            audioIndices: List<Int>,
+        ) = Preset(
+            name,
+            listOf("-map", "0") +
+                audioIndices.sorted().distinct().flatMap { listOf("-map", "-0:a:$it") } +
+                listOf("-c", "copy"),
+        )
+
         private val CODEC_FLAG = Regex("""-(?:c|codec)(?::[vasdt])?(?::\d+)?|-[vas]codec""")
 
         val DEFAULT =

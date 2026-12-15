@@ -468,6 +468,51 @@ class JobRunnerSpec :
                 listOf("aac", "opus")
         }
 
+        test("removeAudio drops the picked audio track and copies the rest") {
+            val clip = File(clips, "two-audio.mkv")
+            if (!clip.exists()) {
+                ffmpeg(
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc=size=160x120:rate=10:duration=1",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:duration=1",
+                    "-map",
+                    "0:v",
+                    "-map",
+                    "1:a",
+                    "-map",
+                    "1:a",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-c:a:0",
+                    "aac",
+                    "-c:a:1",
+                    "flac",
+                    "-metadata:s:a:1",
+                    "language=jpn",
+                    "-shortest",
+                    clip.path,
+                )
+            }
+            val e = env("in.mkv" to clip)
+            val job = e.job(e.inputs.getValue("in.mkv"), Preset.removeAudio("drop jpn", listOf(1)))
+            val result = e.runner().runToRest(job, e::record) { false }
+
+            result.state shouldBe JobState.AwaitingReview
+            val out =
+                Ffprobe(e.registry, e.settings)
+                    .probe(Location(Machine.Local, job.output.path))
+                    .getOrThrow()
+            out.streams.map { it.codecType to it.codecName } shouldBe
+                listOf("video" to "h264", "audio" to "aac")
+        }
+
         test(
             "Review Focus 4: ffmpeg failure -> Failed with stderr tail, job dir gone, input kept",
         ) {

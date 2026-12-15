@@ -257,4 +257,20 @@ class TranscodeFormSpec :
             f.plan(emptySet(), emptySet())
             f.expectations(probes).any { it.text.contains(".avi") } shouldBe false
         }
+
+        test("a remove-audio form puts the removed tracks on its job") {
+            val f =
+                TranscodeForm(
+                    source,
+                    listOf(entry("a.mkv", 100)),
+                    listOf(Preset.removeAudio("drop", listOf(1))),
+                    preferredWorker = source,
+                    removedAudio = listOf(1),
+                )
+            f.plan(emptySet(), emptySet())
+            val job = f.toJobs(0).single()
+            job.removedAudio shouldBe listOf(1)
+            job.worker shouldBe source
+            job.output shouldBe Location(source, "/media/.transcode/a.mkv")
+        }
     })
