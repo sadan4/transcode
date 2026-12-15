@@ -45,8 +45,11 @@ internal fun Machine.label() =
     }
 
 @Composable
-fun App(model: AppModel) {
-    Surface(Modifier.fillMaxSize()) {
+fun App(
+    model: AppModel,
+    modifier: Modifier = Modifier,
+) {
+    Surface(modifier.fillMaxSize()) {
         val machines by model.machineService.machines.collectAsState()
         val statuses by model.machineService.status.collectAsState()
         var selectedId by remember {
@@ -55,8 +58,7 @@ fun App(model: AppModel) {
         val selected =
             machines.firstOrNull { it.id == selectedId } ?: machines.firstOrNull() ?: return@Surface
 
-        fun needsConnect(m: Machine) =
-            statuses[m.id].let { it == null || it is MachineStatus.Offline }
+        fun needsConnect(m: Machine) = statuses[m.id].let { it == null || it is MachineStatus.Offline }
         LaunchedEffect(selected.id) {
             if (needsConnect(selected)) model.machineService.connect(selected)
         }
@@ -73,7 +75,8 @@ fun App(model: AppModel) {
                     TranscodeForm(
                         state.machine,
                         files,
-                        model.settings.settings.value.presets.ifEmpty { listOf(Preset.DEFAULT) },
+                        model.settings.settings.value.presets
+                            .ifEmpty { listOf(Preset.DEFAULT) },
                         preferredWorker = model.settings.settings.value.defaultWorker,
                         preferAuto = model.settings.settings.value.defaultAuto,
                     )
@@ -81,7 +84,7 @@ fun App(model: AppModel) {
         }
 
         if (showSettings) {
-            SettingsScreen(model) { showSettings = false }
+            SettingsScreen(model, onClose = { showSettings = false })
             return@Surface
         }
 
@@ -96,8 +99,9 @@ fun App(model: AppModel) {
                             selected = m == selected,
                             onClick = {
                                 selectedId = m.id
-                                if (m != selected && needsConnect(m))
+                                if (m != selected && needsConnect(m)) {
                                     model.machineService.connect(m)
+                                }
                             },
                         ) {
                             Row(
@@ -148,9 +152,13 @@ private fun StatusDot(status: MachineStatus?) {
     val color =
         when (status) {
             null,
-            MachineStatus.Unknown -> Color.Gray
+            MachineStatus.Unknown,
+            -> Color.Gray
+
             MachineStatus.Connecting -> Color(0xFFFFB300)
+
             is MachineStatus.Online -> Color(0xFF43A047)
+
             is MachineStatus.Offline -> Color(0xFFE53935)
         }
     val dot = @Composable { Box(Modifier.size(10.dp).background(color, CircleShape)) }
@@ -180,16 +188,19 @@ private fun MachineTab(
     onTranscode: (BrowserState) -> Unit,
 ) {
     when {
-        machine == Machine.Local ->
+        machine == Machine.Local -> {
             BrowserScreen(model.browser(machine), model.ffprobe, onTranscode = onTranscode)
-        status is MachineStatus.Online ->
+        }
+
+        status is MachineStatus.Online -> {
             BrowserScreen(
                 model.browser(machine),
                 model.ffprobe,
                 onTranscode = onTranscode,
             )
+        }
 
-        status is MachineStatus.Offline ->
+        status is MachineStatus.Offline -> {
             Column(
                 Modifier.fillMaxSize().padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -198,7 +209,10 @@ private fun MachineTab(
                 Text(status.error, color = MaterialTheme.colorScheme.error)
                 Button(onClick = { model.machineService.connect(machine) }) { Text("Retry") }
             }
+        }
 
-        else -> Text("Connecting to ${machine.label()}…", Modifier.padding(24.dp))
+        else -> {
+            Text("Connecting to ${machine.label()}…", Modifier.padding(24.dp))
+        }
     }
 }

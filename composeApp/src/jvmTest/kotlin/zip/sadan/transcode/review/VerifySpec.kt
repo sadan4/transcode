@@ -26,7 +26,8 @@ class VerifySpec :
         }
         test("missing audio stream is a count mismatch") {
             val out = input.copy(streams = input.streams.filter { it.codecType != "audio" })
-            Verify.compare(input, out)
+            Verify
+                .compare(input, out)
                 .issues
                 .shouldContainExactly(VerifyIssue.StreamCountMismatch("audio", 1, 0))
         }
@@ -82,7 +83,8 @@ class VerifySpec :
             val r = Verify.compare(input, input.withFormat(input.format.copy(size = null)))
             r.issues.contains(VerifyIssue.OutputSizeUnknown) shouldBe true
             r.savedPercent shouldBe 100.0
-            Verify.compare(input, input.withFormat(input.format.copy(size = "0")))
+            Verify
+                .compare(input, input.withFormat(input.format.copy(size = "0")))
                 .issues
                 .contains(VerifyIssue.OutputSizeUnknown) shouldBe true
         }

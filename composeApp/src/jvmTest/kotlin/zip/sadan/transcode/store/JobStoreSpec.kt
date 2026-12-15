@@ -2,29 +2,31 @@ package zip.sadan.transcode.store
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
-import java.nio.file.Files
-import kotlin.io.path.exists
-import kotlin.io.path.writeText
 import zip.sadan.transcode.Preset
 import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobState
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
+import java.nio.file.Files
+import kotlin.io.path.exists
+import kotlin.io.path.writeText
 
 class JobStoreSpec :
     FunSpec({
         fun tmp() = Files.createTempDirectory("jobstore-spec").resolve("jobs.json")
 
-        fun job(id: String, state: JobState = JobState.Queued) =
-            Job(
-                id = id,
-                source = Location(Machine.Local, "/media/$id.mkv"),
-                worker = Machine.Remote("box"),
-                preset = Preset.DEFAULT,
-                output = Location(Machine.Local, "/media/av1/$id.mkv"),
-                state = state,
-                createdAt = 1000L,
-            )
+        fun job(
+            id: String,
+            state: JobState = JobState.Queued,
+        ) = Job(
+            id = id,
+            source = Location(Machine.Local, "/media/$id.mkv"),
+            worker = Machine.Remote("box"),
+            preset = Preset.DEFAULT,
+            output = Location(Machine.Local, "/media/av1/$id.mkv"),
+            state = state,
+            createdAt = 1000L,
+        )
 
         test("upsert three jobs and reload keeps order and fields") {
             val file = tmp()

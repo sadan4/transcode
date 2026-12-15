@@ -19,7 +19,8 @@ enum class AudioSource(
     AAC("AAC", setOf("aac")),
     MP3("MP3", setOf("mp3")),
     OPUS("Opus", setOf("opus")),
-    VORBIS("Vorbis", setOf("vorbis"));
+    VORBIS("Vorbis", setOf("vorbis")),
+    ;
 
     fun matches(codecName: String?): Boolean =
         codecName != null &&

@@ -46,70 +46,80 @@ data class PresetBuilder(
      * [audioCodecs] are the input's audio track codec names in stream order. They only matter when
      * [audioPerFile]: without them every audio track is copied.
      */
-    fun toArgs(audioCodecs: List<String?>? = null): List<String> = buildList {
-        // 0:V (capital) skips cover art / attached pictures, which a video encoder would try to
-        // re-encode.
-        addAll(listOf("-map", "0:V", "-map", "0:a?"))
-        if (subtitles == SubtitleMode.COPY) addAll(listOf("-map", "0:s?", "-map", "0:t?"))
+    fun toArgs(audioCodecs: List<String?>? = null): List<String> =
+        buildList {
+            // 0:V (capital) skips cover art / attached pictures, which a video encoder would try to
+            // re-encode.
+            addAll(listOf("-map", "0:V", "-map", "0:a?"))
+            if (subtitles == SubtitleMode.COPY) addAll(listOf("-map", "0:s?", "-map", "0:t?"))
 
-        add("-c:v")
-        add(video.encoder ?: "copy")
-        if (video != VideoCodec.COPY) {
-            quality?.let { addAll(listOf("-crf", it.toString())) }
-            if (video == VideoCodec.VP9) addAll(listOf("-b:v", "0"))
-            speed?.let {
-                when (video) {
-                    VideoCodec.VP9 -> addAll(listOf("-deadline", "good", "-cpu-used", it))
-                    else -> addAll(listOf("-preset", it))
+            add("-c:v")
+            add(video.encoder ?: "copy")
+            if (video != VideoCodec.COPY) {
+                quality?.let { addAll(listOf("-crf", it.toString())) }
+                if (video == VideoCodec.VP9) addAll(listOf("-b:v", "0"))
+                speed?.let {
+                    when (video) {
+                        VideoCodec.VP9 -> addAll(listOf("-deadline", "good", "-cpu-used", it))
+                        else -> addAll(listOf("-preset", it))
+                    }
+                }
+                bitDepth.pixFmt?.let { addAll(listOf("-pix_fmt", it)) }
+                if (video == VideoCodec.AV1_SVT) {
+                    filmGrain
+                        ?.takeIf { it > 0 }
+                        ?.let { addAll(listOf("-svtav1-params", "film-grain=$it")) }
+                }
+                maxHeight?.let { addAll(listOf("-vf", "scale=-2:'min($it,ih)'")) }
+            }
+
+            if (audioPerFile) {
+                // Per-track options use output audio indexes; every audio track is mapped, so they
+                // match the input's.
+                addAll(listOf("-c:a", "copy"))
+                audioCodecs.orEmpty().forEachIndexed { i, codec ->
+                    if (audioFrom!!.none { it.matches(codec) }) return@forEachIndexed
+                    addAll(listOf("-c:a:$i", audio.encoder))
+                    audioBitrateK?.let { addAll(listOf("-b:a:$i", "${it}k")) }
+                    if (stereoDownmix) addAll(listOf("-ac:a:$i", "2"))
+                    audio.layoutFilter?.let { addAll(listOf("-filter:a:$i", it)) }
+                }
+            } else {
+                addAll(listOf("-c:a", audio.encoder))
+                if (audio != AudioCodec.COPY) {
+                    audioBitrateK?.let { addAll(listOf("-b:a", "${it}k")) }
+                    if (stereoDownmix) addAll(listOf("-ac", "2"))
+                    audio.layoutFilter?.let { addAll(listOf("-filter:a", it)) }
                 }
             }
-            bitDepth.pixFmt?.let { addAll(listOf("-pix_fmt", it)) }
-            if (video == VideoCodec.AV1_SVT)
-                filmGrain
-                    ?.takeIf { it > 0 }
-                    ?.let { addAll(listOf("-svtav1-params", "film-grain=$it")) }
-            maxHeight?.let { addAll(listOf("-vf", "scale=-2:'min($it,ih)'")) }
-        }
 
-        if (audioPerFile) {
-            // Per-track options use output audio indexes; every audio track is mapped, so they
-            // match the input's.
-            addAll(listOf("-c:a", "copy"))
-            audioCodecs.orEmpty().forEachIndexed { i, codec ->
-                if (audioFrom!!.none { it.matches(codec) }) return@forEachIndexed
-                addAll(listOf("-c:a:$i", audio.encoder))
-                audioBitrateK?.let { addAll(listOf("-b:a:$i", "${it}k")) }
-                if (stereoDownmix) addAll(listOf("-ac:a:$i", "2"))
-                audio.layoutFilter?.let { addAll(listOf("-filter:a:$i", it)) }
-            }
-        } else {
-            addAll(listOf("-c:a", audio.encoder))
-            if (audio != AudioCodec.COPY) {
-                audioBitrateK?.let { addAll(listOf("-b:a", "${it}k")) }
-                if (stereoDownmix) addAll(listOf("-ac", "2"))
-                audio.layoutFilter?.let { addAll(listOf("-filter:a", it)) }
-            }
+            if (subtitles == SubtitleMode.COPY) addAll(listOf("-c:s", "copy")) else add("-sn")
+            addAll(extraArgs)
         }
-
-        if (subtitles == SubtitleMode.COPY) addAll(listOf("-c:s", "copy")) else add("-sn")
-        addAll(extraArgs)
-    }
 
     /** Problems by field; empty when [toArgs] is safe to use. */
-    fun validate(): Map<Field, String> = buildMap {
-        val range = video.crfRange
-        if (range != null && quality != null && quality !in range)
-            put(Field.QUALITY, "${range.first}–${range.last}")
-        if (video != VideoCodec.COPY && speed != null && speed !in video.speeds)
-            put(Field.SPEED, "not a ${video.label} speed")
-        if (filmGrain != null) {
-            if (video != VideoCodec.AV1_SVT) put(Field.FILM_GRAIN, "SVT-AV1 only")
-            else if (filmGrain !in 0..50) put(Field.FILM_GRAIN, "0–50")
+    fun validate(): Map<Field, String> =
+        buildMap {
+            val range = video.crfRange
+            if (range != null && quality != null && quality !in range) {
+                put(Field.QUALITY, "${range.first}–${range.last}")
+            }
+            if (video != VideoCodec.COPY && speed != null && speed !in video.speeds) {
+                put(Field.SPEED, "not a ${video.label} speed")
+            }
+            if (filmGrain != null) {
+                if (video != VideoCodec.AV1_SVT) {
+                    put(Field.FILM_GRAIN, "SVT-AV1 only")
+                } else if (filmGrain !in 0..50) {
+                    put(Field.FILM_GRAIN, "0–50")
+                }
+            }
+            if (maxHeight != null && maxHeight !in 144..8640) put(Field.MAX_HEIGHT, "144–8640")
+            if (audio != AudioCodec.COPY && audioBitrateK != null && audioBitrateK !in 32..1536) {
+                put(Field.AUDIO_BITRATE, "32–1536 kb/s")
+            }
+            if (audioPerFile && audioFrom!!.isEmpty()) {
+                put(Field.AUDIO_FROM, "pick at least one source codec")
+            }
         }
-        if (maxHeight != null && maxHeight !in 144..8640) put(Field.MAX_HEIGHT, "144–8640")
-        if (audio != AudioCodec.COPY && audioBitrateK != null && audioBitrateK !in 32..1536)
-            put(Field.AUDIO_BITRATE, "32–1536 kb/s")
-        if (audioPerFile && audioFrom!!.isEmpty())
-            put(Field.AUDIO_FROM, "pick at least one source codec")
-    }
 }

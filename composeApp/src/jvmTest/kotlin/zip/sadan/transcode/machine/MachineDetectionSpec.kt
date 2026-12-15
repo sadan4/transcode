@@ -4,7 +4,6 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
-import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -13,6 +12,9 @@ import kotlinx.coroutines.withTimeout
 import zip.sadan.transcode.store.MachineSettings
 import zip.sadan.transcode.store.OsOverride
 import zip.sadan.transcode.store.SettingsStore
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.time.Duration.Companion.milliseconds
 
 private val box = Machine.Remote("box")
 
@@ -20,13 +22,19 @@ private const val POSIX_OK = "HOME=/home/u\nUNAME=Linux\nFFMPEG=1\nENCODERS\n"
 private const val WINDOWS_OK = "HOME=C:/Users/u\nOS=windows\nFFMPEG=1\nENCODERS\n"
 
 /** Answers the POSIX probe with [posix] and the PowerShell probe with [windows]. */
-private class ProbeRunner(val posix: CommandResult, val windows: CommandResult) : CommandRunner {
+private class ProbeRunner(
+    val posix: CommandResult,
+    val windows: CommandResult,
+) : CommandRunner {
     val calls = mutableListOf<String>()
     override val machine: Machine = box
 
     override suspend fun run(cmd: Cmd): CommandResult =
-        if (cmd.argv.first() == PowerShell.EXE) windows.also { calls += "windows" }
-        else posix.also { calls += "posix" }
+        if (cmd.argv.first() == PowerShell.EXE) {
+            windows.also { calls += "windows" }
+        } else {
+            posix.also { calls += "posix" }
+        }
 
     override fun start(cmd: Cmd): RunningProcess = throw UnsupportedOperationException()
 }
@@ -36,7 +44,7 @@ private class Detect(
     windows: CommandResult,
     os: OsOverride = OsOverride.Auto,
 ) {
-    val tmp = Files.createTempDirectory("detect")
+    val tmp: Path = Files.createTempDirectory("detect")
     val registry = MachineRegistry(tmp.resolve("ctl"))
     val runner = ProbeRunner(posix, windows)
     val store =
@@ -51,7 +59,7 @@ private class Detect(
     fun status(): MachineStatus {
         svc.connect(box)
         return runBlocking {
-            withTimeout(10_000) {
+            withTimeout(10_000.milliseconds) {
                 svc.status.first {
                     it[box.id] is MachineStatus.Online || it[box.id] is MachineStatus.Offline
                 }
@@ -119,7 +127,9 @@ class MachineDetectionSpec :
         test("the OS found is remembered and used after a restart, before reconnecting") {
             val d = Detect(CommandResult(1, "", "not recognized"), CommandResult(0, WINDOWS_OK, ""))
             d.status()
-            d.store.settings.value.machineSettings(box).detectedOs shouldBe RemoteOs.Windows
+            d.store.settings.value
+                .machineSettings(box)
+                .detectedOs shouldBe RemoteOs.Windows
             // A restart: new registry and service over the same settings, nothing connected yet.
             val registry = MachineRegistry(d.tmp.resolve("ctl2"))
             MachineService(

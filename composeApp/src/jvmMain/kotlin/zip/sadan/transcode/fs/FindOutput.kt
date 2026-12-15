@@ -7,7 +7,11 @@ object FindOutput {
      * Parses NUL-separated `type\tsize\tmtime\tname` records; the name may itself contain tabs and
      * newlines.
      */
-    fun parse(dir: String, output: String, recursive: Boolean): List<FileEntry> =
+    fun parse(
+        dir: String,
+        output: String,
+        recursive: Boolean,
+    ): List<FileEntry> =
         output
             .split('\u0000')
             .filter { it.isNotEmpty() }

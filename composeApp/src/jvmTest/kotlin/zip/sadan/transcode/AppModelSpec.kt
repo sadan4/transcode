@@ -3,7 +3,6 @@ package zip.sadan.transcode
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
-import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -11,6 +10,7 @@ import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobState
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
+import java.nio.file.Files
 
 class AppModelSpec :
     FunSpec({
@@ -35,17 +35,21 @@ class AppModelSpec :
             "queuedOutputs counts unfinished jobs and finished ones whose cleanup is still pending",
         ) {
             val m = model()
-            fun job(id: String, state: JobState, cleanupPending: Boolean = false) =
-                Job(
-                    id = id,
-                    source = Location(Machine.Remote("nohost"), "/m/$id.mkv"),
-                    worker = Machine.Remote("nohost"),
-                    preset = Preset.DEFAULT,
-                    output = Location(Machine.Remote("nohost"), "/av1/$id.mkv"),
-                    state = state,
-                    cleanupPending = cleanupPending,
-                    createdAt = 0,
-                )
+
+            fun job(
+                id: String,
+                state: JobState,
+                cleanupPending: Boolean = false,
+            ) = Job(
+                id = id,
+                source = Location(Machine.Remote("nohost"), "/m/$id.mkv"),
+                worker = Machine.Remote("nohost"),
+                preset = Preset.DEFAULT,
+                output = Location(Machine.Remote("nohost"), "/av1/$id.mkv"),
+                state = state,
+                cleanupPending = cleanupPending,
+                createdAt = 0,
+            )
             m.jobStore.upsert(job("q", JobState.Queued))
             m.jobStore.upsert(job("f", JobState.Failed))
             m.jobStore.upsert(job("fp", JobState.Failed, cleanupPending = true))

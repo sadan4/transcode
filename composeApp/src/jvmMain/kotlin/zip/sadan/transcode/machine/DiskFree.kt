@@ -2,7 +2,11 @@ package zip.sadan.transcode.machine
 
 object DiskFree {
     /** Creates [dir] on the runner's machine if needed and returns its free bytes. */
-    suspend fun freeBytes(runner: CommandRunner, commands: RemoteCommands, dir: String): Long {
+    suspend fun freeBytes(
+        runner: CommandRunner,
+        commands: RemoteCommands,
+        dir: String,
+    ): Long {
         val r = runner.run(commands.freeBytes(dir))
         if (!r.ok) throw IllegalStateException(r.stderr.trim().ifEmpty { "exit ${r.exitCode}" })
         return commands.parseFreeBytes(r.stdout)
@@ -14,7 +18,13 @@ object DiskFree {
      * filesystem name or mount point don't matter.
      */
     fun parseDf(output: String): Long {
-        val cols = output.trim().lines().last().trim().split(Regex("\\s+"))
+        val cols =
+            output
+                .trim()
+                .lines()
+                .last()
+                .trim()
+                .split(Regex("\\s+"))
         val capacity =
             cols.indices.firstOrNull { i ->
                 i >= 3 &&

@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,10 +44,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import zip.sadan.transcode.AppModel
@@ -60,19 +55,28 @@ import zip.sadan.transcode.job.QueueEta
 import zip.sadan.transcode.job.QueueGroup
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.review.VerifyReport
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
 
 private val logger = KotlinLogging.logger {}
 
 private val AMBER = Color(0xFFFFB300)
 private val REORDERABLE =
     setOf(JobState.Queued, JobState.BlockedLowDisk, JobState.Interrupted, JobState.Failed)
+
 /** States a job waits in for its next phase to start; the scheduler may publish why it isn't. */
 private val WAITING = setOf(JobState.Queued, JobState.Staged, JobState.Encoded)
 private val RETRYABLE =
     setOf(JobState.Failed, JobState.Cancelled, JobState.Interrupted, JobState.Rejected)
 
 @Composable
-fun QueueScreen(model: AppModel, modifier: Modifier = Modifier) {
+fun QueueScreen(
+    model: AppModel,
+    modifier: Modifier = Modifier,
+) {
     val jobs by model.jobStore.jobs.collectAsState()
     val progress by model.scheduler.progress.collectAsState()
     val waitReasons by model.scheduler.waitReasons.collectAsState()
@@ -110,8 +114,11 @@ fun QueueScreen(model: AppModel, modifier: Modifier = Modifier) {
                 TextButton(
                     onClick = {
                         selected =
-                            if (chosen.size == awaiting.size) emptySet()
-                            else awaiting.map { it.id }.toSet()
+                            if (chosen.size == awaiting.size) {
+                                emptySet()
+                            } else {
+                                awaiting.map { it.id }.toSet()
+                            }
                     },
                 ) {
                     Text(if (chosen.size == awaiting.size) "Select none" else "Select all")
@@ -152,8 +159,11 @@ fun QueueScreen(model: AppModel, modifier: Modifier = Modifier) {
     }
     reviewJobId?.let { id ->
         val live = jobs.firstOrNull { it.id == id }
-        if (live == null || live.state != JobState.AwaitingReview) reviewJobId = null
-        else ReviewPanel(model, live, onClose = { reviewJobId = null })
+        if (live == null || live.state != JobState.AwaitingReview) {
+            reviewJobId = null
+        } else {
+            ReviewPanel(model, live, onClose = { reviewJobId = null })
+        }
     }
     if (confirmBulk) {
         BulkAcceptDialog(model, chosen, onDismiss = { confirmBulk = false }) { batch ->
@@ -168,8 +178,7 @@ fun QueueScreen(model: AppModel, modifier: Modifier = Modifier) {
                             .replace(j)
                             .onFailure {
                                 errors += "${j.source.path.substringAfterLast('/')}: ${it.message}"
-                            }
-                            .onSuccess { selected = selected - j.id }
+                            }.onSuccess { selected = selected - j.id }
                     }
                     bulkErrors = errors
                 } finally {
@@ -256,11 +265,15 @@ private fun BulkAcceptDialog(
                         "${j.source.machine.label()}: ${j.source.path}",
                         style = MaterialTheme.typography.bodySmall,
                         color =
-                            if (included || report == null) MaterialTheme.colorScheme.onSurface
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (included || report == null) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                     )
-                    if (report == null)
+                    if (report == null) {
                         Text("  verifying…", style = MaterialTheme.typography.labelSmall)
+                    }
                     problems.forEach {
                         Text("  ⚠ $it", color = AMBER, style = MaterialTheme.typography.labelSmall)
                     }
@@ -312,22 +325,57 @@ private val JobState.label
 private val JobState.description
     get() =
         when (this) {
-            JobState.Queued -> "Waiting for a free slot on its worker."
-            JobState.BlockedLowDisk ->
+            JobState.Queued -> {
+                "Waiting for a free slot on its worker."
+            }
+
+            JobState.BlockedLowDisk -> {
                 "Waiting for space: the worker needs twice the source file's size free to start."
-            JobState.StagingIn -> "Copying the source file to the worker."
-            JobState.Staged -> "Source copied to the worker; waiting for a free encode slot."
-            JobState.Encoding -> "ffmpeg is encoding on the worker."
-            JobState.Encoded -> "Encode finished; waiting for a free transfer slot to copy it back."
-            JobState.StagingOut -> "Copying the encoded file back to the source machine."
-            JobState.AwaitingReview ->
+            }
+
+            JobState.StagingIn -> {
+                "Copying the source file to the worker."
+            }
+
+            JobState.Staged -> {
+                "Source copied to the worker; waiting for a free encode slot."
+            }
+
+            JobState.Encoding -> {
+                "ffmpeg is encoding on the worker."
+            }
+
+            JobState.Encoded -> {
+                "Encode finished; waiting for a free transfer slot to copy it back."
+            }
+
+            JobState.StagingOut -> {
+                "Copying the encoded file back to the source machine."
+            }
+
+            JobState.AwaitingReview -> {
                 "Done. Review the output, then replace the original with it or reject (deletes the output)."
-            JobState.Accepted -> "Original replaced by the encode."
-            JobState.Rejected -> "Output deleted and original kept."
-            JobState.Failed -> "Stopped on an error. The original is untouched."
-            JobState.Cancelled -> "Cancelled. The original is untouched."
-            JobState.Interrupted ->
+            }
+
+            JobState.Accepted -> {
+                "Original replaced by the encode."
+            }
+
+            JobState.Rejected -> {
+                "Output deleted and original kept."
+            }
+
+            JobState.Failed -> {
+                "Stopped on an error. The original is untouched."
+            }
+
+            JobState.Cancelled -> {
+                "Cancelled. The original is untouched."
+            }
+
+            JobState.Interrupted -> {
                 "The app closed mid-job. Temporary files are cleaned up; retry to start over."
+            }
         }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -361,8 +409,8 @@ private fun QueueRow(
     onSelect: (Boolean) -> Unit,
     onReview: () -> Unit,
     /**
-     * [Scheduler.move] deltas past the row above and below within the job's group; null when there
-     * is none.
+     * [zip.sadan.transcode.job.Scheduler.move] deltas past the row above and below within the job's
+     * group; null when there is none.
      */
     upDelta: Int?,
     downDelta: Int?,
@@ -387,11 +435,11 @@ private fun QueueRow(
             )
             Text(
                 workerText(job, autoPick),
-                Modifier.background(
+                Modifier
+                    .background(
                         MaterialTheme.colorScheme.secondaryContainer,
                         RoundedCornerShape(8.dp),
-                    )
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ).padding(horizontal = 8.dp, vertical = 2.dp),
                 style = MaterialTheme.typography.labelSmall,
             )
             StateLabel(job.state)
@@ -418,13 +466,13 @@ private fun QueueRow(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        if ((job.state in WAITING || job.state == JobState.BlockedLowDisk) && waitReason != null)
+        if ((job.state in WAITING || job.state == JobState.BlockedLowDisk) && waitReason != null) {
             Text(
                 waitReason,
                 color = AMBER,
                 style = MaterialTheme.typography.bodySmall,
             )
-        @OptIn(ExperimentalLayoutApi::class)
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(0.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
@@ -500,7 +548,7 @@ private fun ticking(): Long {
     val now by
         produceState(System.currentTimeMillis()) {
             while (true) {
-                delay(1000)
+                delay(1000.milliseconds)
                 value = System.currentTimeMillis()
             }
         }
@@ -533,16 +581,23 @@ private fun EncodeTime(job: Job) {
     val started = job.encodeStartedAt ?: return
     val text =
         when (job.state) {
-            JobState.Encoding -> "Elapsed ${formatDuration((ticking() - started) / 1000.0)}"
+            JobState.Encoding -> {
+                "Elapsed ${formatDuration((ticking() - started) / 1000.0)}"
+            }
+
             JobState.Encoded,
             JobState.StagingOut,
             JobState.AwaitingReview,
             JobState.Accepted,
-            JobState.Rejected -> {
+            JobState.Rejected,
+            -> {
                 val ended = job.encodeEndedAt ?: return
                 "Encoded in ${formatDuration((ended - started) / 1000.0)}"
             }
-            else -> return
+
+            else -> {
+                return
+            }
         }
     Text(
         text,
@@ -552,7 +607,10 @@ private fun EncodeTime(job: Job) {
 }
 
 /** The worker chip: "Auto → box" while an Auto job waits to be placed, "box (auto)" once placed. */
-private fun workerText(job: Job, pick: AutoPick?): String {
+private fun workerText(
+    job: Job,
+    pick: AutoPick?,
+): String {
     job.pendingWorker?.let {
         return "${job.worker.label()} → ${if (job.auto) "Auto" else it.label()}"
     }

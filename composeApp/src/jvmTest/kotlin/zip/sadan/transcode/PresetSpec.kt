@@ -23,12 +23,11 @@ class PresetSpec :
         }
         test("codec long forms and bare -c") {
             Preset(
-                    "x",
-                    ShellQuote.split(
-                        "-codec:v libx264 -codec:a:1 aac -acodec ac3 -scodec srt -c mpeg4",
-                    ),
-                )
-                .requiredEncoders() shouldBe setOf("libx264", "aac", "ac3", "srt", "mpeg4")
+                "x",
+                ShellQuote.split(
+                    "-codec:v libx264 -codec:a:1 aac -acodec ac3 -scodec srt -c mpeg4",
+                ),
+            ).requiredEncoders() shouldBe setOf("libx264", "aac", "ac3", "srt", "mpeg4")
         }
         test("ignores unrelated flags and trailing flag without value") {
             Preset("x", listOf("-map", "0", "-crf", "30", "-c:v")).requiredEncoders() shouldBe

@@ -30,7 +30,10 @@ class FolderCompleter(
      * dot. Null when the last segment is empty, nothing matches, the folder cannot be listed, or
      * [input] is not absolute after expanding a leading `~`.
      */
-    suspend fun complete(input: String, showHidden: Boolean): String? {
+    suspend fun complete(
+        input: String,
+        showHidden: Boolean,
+    ): String? {
         val slash = input.lastIndexOf('/')
         if (slash < 0) return null
         val query = input.substring(slash + 1)
@@ -42,7 +45,11 @@ class FolderCompleter(
         val names =
             cache?.takeIf { it.first == dir }?.second
                 ?: try {
-                    lister.list(dir).filter { it.isDir }.map { it.name }.also { cache = dir to it }
+                    lister
+                        .list(dir)
+                        .filter { it.isDir }
+                        .map { it.name }
+                        .also { cache = dir to it }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -55,6 +62,6 @@ class FolderCompleter(
                 ?: return null
         // A Windows machine's `/` lists drives (`C:`), whose paths are their own roots.
         if (dir == "/" && PosixPath.isAbsolute("$match/")) return "$match/"
-        return typedDir + match + "/"
+        return "$typedDir$match/"
     }
 }

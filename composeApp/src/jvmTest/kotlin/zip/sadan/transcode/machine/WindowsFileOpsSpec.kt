@@ -11,12 +11,13 @@ import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 /** Odd but legal names: quotes, `$`, backtick, wildcard brackets, non-ASCII. */
-private const val ODD = "it's a \$test `x` [1] ünï.mkv"
+private const val ODD = $$"it's a $test `x` [1] ünï.mkv"
 
 /** [WindowsCommands] file operations under pwsh, against POSIX temp paths. */
 class WindowsFileOpsSpec :
     FunSpec({
         val runner = Pwsh.runner()
+
         fun tmp(): Path = Files.createTempDirectory("winops")
 
         suspend fun run(cmd: Cmd) = runner.run(cmd)

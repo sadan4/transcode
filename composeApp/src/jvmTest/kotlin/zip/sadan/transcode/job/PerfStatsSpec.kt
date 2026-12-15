@@ -4,7 +4,6 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
-import java.io.File
 import zip.sadan.transcode.job.perf.EncodeSample
 import zip.sadan.transcode.job.perf.Estimator
 import zip.sadan.transcode.job.perf.LinkSample
@@ -12,6 +11,7 @@ import zip.sadan.transcode.job.perf.PerfData
 import zip.sadan.transcode.job.perf.PerfStats
 import zip.sadan.transcode.job.perf.Work
 import zip.sadan.transcode.machine.Machine
+import java.io.File
 
 private val BOX = Machine.Remote("box")
 private val NAS = Machine.Remote("nas")
@@ -19,13 +19,16 @@ private val NAS = Machine.Remote("nas")
 class PerfStatsSpec :
     FunSpec({
         val dir = tempdir()
+
         fun file() = File(dir, "${System.nanoTime()}.json").toPath()
 
         test("the first sample is taken as is; later ones move it by ALPHA") {
             val s = PerfStats(file())
             s.encode(BOX, "p", pixelRate = 100.0, byteRate = null)
             s.encode(BOX, "p", pixelRate = 200.0, byteRate = 10.0)
-            val e = s.data.value.encode.single()
+            val e =
+                s.data.value.encode
+                    .single()
             e.pixelRate shouldBe (100.0 + PerfStats.ALPHA * 100.0 plusOrMinus 1e-9)
             e.byteRate shouldBe 10.0
             e.samples shouldBe 2
@@ -56,7 +59,7 @@ class PerfStatsSpec :
             val f = file()
             f.toFile().writeText("{not json")
             PerfStats(f).data.value shouldBe PerfData()
-            File(f.toString() + ".bad").exists() shouldBe true
+            File("$f.bad").exists() shouldBe true
         }
 
         test("a running copy's rate overrides the stored one until it ends") {
@@ -75,8 +78,10 @@ class PerfStatsSpec :
             s.transfer(Machine.Local, BOX, 1.0)
             s.transfer(Machine.Local, NAS, 1.0)
             s.reset(BOX)
-            s.data.value.encode.map { it.machine } shouldBe listOf(NAS.id)
-            s.data.value.links.map { it.to } shouldBe listOf(NAS.id)
+            s.data.value.encode
+                .map { it.machine } shouldBe listOf(NAS.id)
+            s.data.value.links
+                .map { it.to } shouldBe listOf(NAS.id)
             s.reset()
             s.data.value shouldBe PerfData()
         }

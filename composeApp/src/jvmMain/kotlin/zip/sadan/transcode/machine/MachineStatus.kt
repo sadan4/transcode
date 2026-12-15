@@ -5,7 +5,11 @@ sealed interface MachineStatus {
 
     data object Connecting : MachineStatus
 
-    data class Online(val caps: Capabilities) : MachineStatus
+    data class Online(
+        val caps: Capabilities,
+    ) : MachineStatus
 
-    data class Offline(val error: String) : MachineStatus
+    data class Offline(
+        val error: String,
+    ) : MachineStatus
 }

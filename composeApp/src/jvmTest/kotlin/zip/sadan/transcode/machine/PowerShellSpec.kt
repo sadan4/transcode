@@ -43,7 +43,7 @@ class PowerShellSpec :
             }
 
             test("a script that ends normally exits 0") {
-                runner.run(PowerShell.cmd("\$x = 1")).exitCode shouldBe 0
+                runner.run(PowerShell.cmd($$"$x = 1")).exitCode shouldBe 0
             }
         }
     })

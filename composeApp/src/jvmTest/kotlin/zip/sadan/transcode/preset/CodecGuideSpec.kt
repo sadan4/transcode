@@ -26,7 +26,9 @@ class CodecGuideSpec :
         val x264 = PresetBuilder().withVideo(VideoCodec.H264_X264)
 
         fun List<Note>.texts() = map { it.text }
+
         fun List<Note>.warnings() = filter { it.severity == Severity.WARN }.texts()
+
         fun List<Note>.find(part: String) =
             texts().firstOrNull { it.contains(part) }
                 ?: error("no note containing '$part' in ${texts()}")
@@ -49,18 +51,19 @@ class CodecGuideSpec :
         }
 
         test("HDR into x264 warns") {
-            CodecGuide.notes(
+            CodecGuide
+                .notes(
                     facts(video = "hevc", tenBit = true, hdr = true),
                     target(x264),
                     setOf("mkv"),
-                )
-                .warnings()
+                ).warnings()
                 .any { it.contains("HDR") } shouldBe true
         }
 
         test("HDR into forced 8-bit AV1 warns HDR is lost, 10-bit keeps it") {
             val hdr = facts(video = "hevc", tenBit = true, hdr = true)
-            CodecGuide.notes(hdr, target(av1.copy(bitDepth = BitDepth.EIGHT)), setOf("mkv"))
+            CodecGuide
+                .notes(hdr, target(av1.copy(bitDepth = BitDepth.EIGHT)), setOf("mkv"))
                 .warnings()
                 .any { it.contains("HDR") } shouldBe true
             CodecGuide.notes(hdr, target(av1), setOf("mkv")).warnings().any {
@@ -69,12 +72,12 @@ class CodecGuideSpec :
         }
 
         test("10-bit source into 8-bit warns about banding") {
-            CodecGuide.notes(
+            CodecGuide
+                .notes(
                     facts(tenBit = true),
                     target(av1.copy(bitDepth = BitDepth.EIGHT)),
                     setOf("mkv"),
-                )
-                .warnings()
+                ).warnings()
                 .any { it.contains("banding") } shouldBe true
         }
 
@@ -115,19 +118,20 @@ class CodecGuideSpec :
         }
 
         test("copied PGS subtitles into mp4 warn") {
-            CodecGuide.notes(facts(subs = setOf("hdmv_pgs_subtitle")), target(av1), setOf("mp4"))
+            CodecGuide
+                .notes(facts(subs = setOf("hdmv_pgs_subtitle")), target(av1), setOf("mp4"))
                 .warnings()
                 .any { it.contains("subtitle") } shouldBe true
         }
 
         test("full copy has no transcode warnings") {
             val copy = PresetBuilder(video = VideoCodec.COPY)
-            CodecGuide.notes(
+            CodecGuide
+                .notes(
                     facts(video = "hevc", tenBit = true, hdr = true),
                     target(copy),
                     setOf("mkv"),
-                )
-                .warnings()
+                ).warnings()
                 .shouldBeEmpty()
         }
 
@@ -192,14 +196,20 @@ class CodecGuideSpec :
 
         test("every codec has guide text and hints") {
             VideoCodec.entries.forEach { c ->
-                CodecGuide.video.getValue(c).pros.isNotEmpty() shouldBe true
+                CodecGuide.video
+                    .getValue(c)
+                    .pros
+                    .isNotEmpty() shouldBe true
                 c.crfRange?.let { r ->
                     r.forEach { CodecGuide.qualityHint(c, it).isNotBlank() shouldBe true }
                 }
                 c.speeds.forEach { CodecGuide.speedHint(c, it).isNotBlank() shouldBe true }
             }
             AudioCodec.entries.forEach {
-                CodecGuide.audio.getValue(it).pros.isNotEmpty() shouldBe true
+                CodecGuide.audio
+                    .getValue(it)
+                    .pros
+                    .isNotEmpty() shouldBe true
             }
         }
 
@@ -216,19 +226,19 @@ class CodecGuideSpec :
         test("audio limited to FLAC notes only the FLAC track and says the rest is copied") {
             val f =
                 SourceFacts(
-                    setOf(VideoFact("h264", false, false)),
+                    setOf(VideoFact("h264", tenBit = false, hdr = false)),
                     setOf(AudioFact("flac", null, 2), AudioFact("aac", null, 2)),
                     emptySet(),
                 )
             val notes =
-                CodecGuide.notes(
+                CodecGuide
+                    .notes(
                         f,
                         target(
                             av1.copy(audio = AudioCodec.OPUS, audioFrom = setOf(AudioSource.FLAC)),
                         ),
                         setOf("mkv"),
-                    )
-                    .texts()
+                    ).texts()
             notes.any { it.startsWith("FLAC → Opus") } shouldBe true
             notes.none { it.startsWith("AAC → Opus") } shouldBe true
             notes shouldContain "AAC audio is copied unchanged."

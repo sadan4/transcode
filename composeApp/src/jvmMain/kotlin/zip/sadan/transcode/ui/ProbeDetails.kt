@@ -1,15 +1,18 @@
 package zip.sadan.transcode.ui
 
+import zip.sadan.transcode.probe.ProbeFormat
+import zip.sadan.transcode.probe.ProbeResult
+import zip.sadan.transcode.probe.ProbeStream
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Locale
 import kotlin.math.roundToInt
-import zip.sadan.transcode.probe.ProbeFormat
-import zip.sadan.transcode.probe.ProbeResult
-import zip.sadan.transcode.probe.ProbeStream
 
 /** One labelled line in the info panel. */
-data class Field(val label: String, val value: String)
+data class Field(
+    val label: String,
+    val value: String,
+)
 
 /** Readable descriptions of an ffprobe result, kept free of Compose so they can be tested. */
 object ProbeDetails {
@@ -23,7 +26,12 @@ object ProbeDetails {
             ),
             field("Size", f.sizeBytes?.takeIf { it > 0 }?.let(::formatBytes)),
             field("Bitrate", f.bitRate?.toLongOrNull()?.let(::formatBitrate)),
-            field("Chapters", p.chapters.size.takeIf { it > 0 }?.toString()),
+            field(
+                "Chapters",
+                p.chapters.size
+                    .takeIf { it > 0 }
+                    ?.toString(),
+            ),
             field(
                 "Title",
                 f.tags.entries
@@ -44,10 +52,13 @@ object ProbeDetails {
             .eachCount()
             .entries
             .sortedBy { it.key.ordinal }
-            .joinToString(" · ") { (kind, n) -> "$n ${kind.noun}" }
+            .joinToString(" · ") { [kind, n] -> "$n ${kind.noun}" }
     }
 
-    enum class Kind(val heading: String, val noun: String) {
+    enum class Kind(
+        val heading: String,
+        val noun: String,
+    ) {
         Video("Video", "video"),
         Audio("Audio", "audio"),
         Subtitle("Subtitles", "subtitle"),
@@ -89,18 +100,22 @@ object ProbeDetails {
     }
 
     /** Flags worth calling out next to the stream name. */
-    fun flags(s: ProbeStream): List<String> = buildList {
-        val d = s.disposition
-        if (d["default"] == 1) add("Default")
-        if (d["forced"] == 1) add("Forced")
-        if (d["hearing_impaired"] == 1) add("SDH")
-        if (d["visual_impaired"] == 1) add("Audio description")
-        if (d["comment"] == 1) add("Commentary")
-        if (d["attached_pic"] == 1) add("Cover art")
-    }
+    fun flags(s: ProbeStream): List<String> =
+        buildList {
+            val d = s.disposition
+            if (d["default"] == 1) add("Default")
+            if (d["forced"] == 1) add("Forced")
+            if (d["hearing_impaired"] == 1) add("SDH")
+            if (d["visual_impaired"] == 1) add("Audio description")
+            if (d["comment"] == 1) add("Commentary")
+            if (d["attached_pic"] == 1) add("Cover art")
+        }
 
     /** [file] supplies the fallback duration and total size used for the track's size. */
-    fun fields(s: ProbeStream, file: ProbeFormat = ProbeFormat()): List<Field> =
+    fun fields(
+        s: ProbeStream,
+        file: ProbeFormat = ProbeFormat(),
+    ): List<Field> =
         when (kindOf(s)) {
             Kind.Video -> videoFields(s, file)
             Kind.Audio -> audioFields(s, file)
@@ -109,7 +124,10 @@ object ProbeDetails {
             Kind.Other -> listOfNotNull(field("Language", language(s)), field("Title", s.title))
         }
 
-    private fun videoFields(s: ProbeStream, file: ProbeFormat): List<Field> =
+    private fun videoFields(
+        s: ProbeStream,
+        file: ProbeFormat,
+    ): List<Field> =
         listOfNotNull(
             field(
                 "Resolution",
@@ -127,16 +145,25 @@ object ProbeDetails {
             field("Title", s.title),
         )
 
-    private fun audioFields(s: ProbeStream, file: ProbeFormat): List<Field> =
+    private fun audioFields(
+        s: ProbeStream,
+        file: ProbeFormat,
+    ): List<Field> =
         listOfNotNull(
             field("Channels", channels(s)),
             field(
                 "Sample rate",
-                s.sampleRate?.toIntOrNull()?.takeIf { it > 0 }?.let(::formatSampleRate),
+                s.sampleRate
+                    ?.toIntOrNull()
+                    ?.takeIf { it > 0 }
+                    ?.let(::formatSampleRate),
             ),
             field(
                 "Bit depth",
-                s.bitsPerRawSample?.toIntOrNull()?.takeIf { it > 0 }?.let { "$it-bit" },
+                s.bitsPerRawSample
+                    ?.toIntOrNull()
+                    ?.takeIf { it > 0 }
+                    ?.let { "$it-bit" },
             ),
             field("Bitrate", bitrate(s)),
             field("Size", size(s, file)),
@@ -148,8 +175,11 @@ object ProbeDetails {
         listOfNotNull(
             field(
                 "Type",
-                if (s.codecName in bitmapSubtitles) "Bitmap (needs OCR to convert to text)"
-                else "Text",
+                if (s.codecName in bitmapSubtitles) {
+                    "Bitmap (needs OCR to convert to text)"
+                } else {
+                    "Text"
+                },
             ),
             field("Language", language(s)),
             field("Title", s.title),
@@ -176,12 +206,19 @@ object ProbeDetails {
     private fun scan(fieldOrder: String?): String? =
         when (fieldOrder) {
             null,
-            "unknown" -> null
+            "unknown",
+            -> null
+
             "progressive" -> "Progressive"
+
             "tt",
-            "tb" -> "Interlaced, top field first"
+            "tb",
+            -> "Interlaced, top field first"
+
             "bb",
-            "bt" -> "Interlaced, bottom field first"
+            "bt",
+            -> "Interlaced, bottom field first"
+
             else -> "Interlaced ($fieldOrder)"
         }
 
@@ -190,7 +227,11 @@ object ProbeDetails {
         val fmt = s.pixFmt ?: return null
         val depth = bitDepth(s)?.let { "$it-bit" }
         val chroma =
-            chromaRegex.find(fmt)?.groupValues?.get(1)?.let { "${it[0]}:${it[1]}:${it[2]}" }
+            chromaRegex
+                .find(fmt)
+                ?.groupValues
+                ?.get(1)
+                ?.let { "${it[0]}:${it[1]}:${it[2]}" }
         val desc = listOfNotNull(depth, chroma).joinToString(" ")
         return if (desc.isEmpty()) fmt else "$fmt · $desc"
     }
@@ -228,9 +269,13 @@ object ProbeDetails {
         val base =
             when (s.colorTransfer) {
                 "smpte2084" -> "HDR10 (PQ)"
+
                 "arib-std-b67" -> "HLG"
+
                 null,
-                "unknown" -> null
+                "unknown",
+                -> null
+
                 else -> "SDR"
             }
         return when {
@@ -252,16 +297,20 @@ object ProbeDetails {
     private fun bitrate(s: ProbeStream): String? = bitsPerSecond(s)?.let(::formatBitrate)
 
     private fun bitsPerSecond(s: ProbeStream): Long? =
-        (s.bitRate?.toLongOrNull()
+        (
+            s.bitRate?.toLongOrNull()
                 ?: s.tag("BPS")?.toLongOrNull()
-                ?: s.tag("BPS-eng")?.toLongOrNull())
-            ?.takeIf { it > 0 }
+                ?: s.tag("BPS-eng")?.toLongOrNull()
+        )?.takeIf { it > 0 }
 
     /**
      * "1.2 GiB · 84% of file". Exact when the muxer wrote Matroska's `NUMBER_OF_BYTES` statistics
      * tag, otherwise estimated (marked "≈") from bitrate × duration.
      */
-    private fun size(s: ProbeStream, file: ProbeFormat): String? {
+    private fun size(
+        s: ProbeStream,
+        file: ProbeFormat,
+    ): String? {
         val exact =
             (s.tag("NUMBER_OF_BYTES") ?: s.tag("NUMBER_OF_BYTES-eng"))?.toLongOrNull()?.takeIf {
                 it > 0
@@ -307,11 +356,12 @@ object ProbeDetails {
         return if (name.isBlank() || name.equals(code, ignoreCase = true)) code else "$name ($code)"
     }
 
-    private fun field(label: String, value: String?): Field? =
-        value?.takeIf { it.isNotBlank() }?.let { Field(label, it) }
+    private fun field(
+        label: String,
+        value: String?,
+    ): Field? = value?.takeIf { it.isNotBlank() }?.let { Field(label, it) }
 
-    private fun formatFps(v: Double): String =
-        BigDecimal(v).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    private fun formatFps(v: Double): String = BigDecimal(v).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 
     private val chromaRegex = Regex("""(4[24][024])""")
     private val depthRegex = Regex("""p(9|1[0246])(le|be)?$""")
@@ -371,8 +421,11 @@ object ProbeDetails {
 
 /** "348 kb/s" below a megabit, "8.4 Mb/s" above. */
 fun formatBitrate(bps: Long): String =
-    if (bps < 1_000_000) "${bps / 1000} kb/s"
-    else String.format(Locale.ROOT, "%.1f Mb/s", bps / 1_000_000.0)
+    if (bps < 1_000_000) {
+        "${bps / 1000} kb/s"
+    } else {
+        String.format(Locale.ROOT, "%.1f Mb/s", bps / 1_000_000.0)
+    }
 
 /** "48 kHz", "44.1 kHz" */
 fun formatSampleRate(hz: Int): String =

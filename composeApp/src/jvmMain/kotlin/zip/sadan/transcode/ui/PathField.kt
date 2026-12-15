@@ -7,6 +7,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,20 +46,22 @@ fun PathField(
     // The completed path with the text it was computed for; typing into the suggestion keeps the
     // rest of it showing.
     var suggestion by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val currentComplete by rememberUpdatedState(complete)
     LaunchedEffect(value.text, completionKey) {
         val text = value.text
-        suggestion = complete(text)?.let { text to it }
+        suggestion = currentComplete(text)?.let { text to it }
     }
     val completed =
         suggestion
-            ?.takeIf { (base, full) ->
+            ?.takeIf { [base, full] ->
                 value.selection.collapsed &&
                     value.selection.end == value.text.length &&
                     full != value.text &&
-                    (value.text == base ||
-                        value.text.startsWith(base) && full.startsWith(value.text))
-            }
-            ?.second
+                    (
+                        value.text == base ||
+                            (value.text.startsWith(base) && full.startsWith(value.text))
+                    )
+            }?.second
     val inline = completed?.takeIf { it.startsWith(value.text) }
     val ghost =
         inline?.removePrefix(value.text) ?: completed?.let { "  → " + PosixPath.name(it) + "/" }
@@ -78,25 +81,32 @@ fun PathField(
                         onEnter()
                         true
                     }
+
                     completed != null &&
-                        (it.key == Key.Tab || it.key == Key.DirectionRight && inline != null) -> {
+                        (it.key == Key.Tab || (it.key == Key.DirectionRight && inline != null)) -> {
                         onValueChange(TextFieldValue(completed, TextRange(completed.length)))
                         true
                     }
-                    else -> false
+
+                    else -> {
+                        false
+                    }
                 }
             },
     )
 }
 
 /** Shows [ghost] after the typed text in [color]; the cursor cannot move into it. */
-private class GhostText(private val ghost: String, private val color: Color) :
-    VisualTransformation {
+private class GhostText(
+    private val ghost: String,
+    private val color: Color,
+) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
-        val shown = buildAnnotatedString {
-            append(text)
-            withStyle(SpanStyle(color = color)) { append(ghost) }
-        }
+        val shown =
+            buildAnnotatedString {
+                append(text)
+                withStyle(SpanStyle(color = color)) { append(ghost) }
+            }
         return TransformedText(
             shown,
             object : OffsetMapping {

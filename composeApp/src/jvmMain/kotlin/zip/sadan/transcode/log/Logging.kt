@@ -16,15 +16,20 @@ object Logging {
     }
 
     /** For a supervisor scope: a failed child is logged instead of only printed to stderr. */
-    val coroutineHandler = CoroutineExceptionHandler { ctx, e ->
-        logger.error(e) { "coroutine failed: $ctx" }
-    }
+    val coroutineHandler =
+        CoroutineExceptionHandler { ctx, e ->
+            logger.error(e) { "coroutine failed: $ctx" }
+        }
 
     /** [s] cut to [max] chars, with how much was cut. */
-    fun clip(s: String, max: Int = 2000): String =
-        if (s.length <= max) s else s.take(max) + "… (${s.length - max} more chars)"
+    fun clip(
+        s: String,
+        max: Int = 2000,
+    ): String = if (s.length <= max) s else s.take(max) + "… (${s.length - max} more chars)"
 
     /** [s] cut to its last [max] chars, for text whose end is what matters. */
-    fun clipStart(s: String, max: Int = 2000): String =
-        if (s.length <= max) s else "(${s.length - max} chars before) …" + s.takeLast(max)
+    fun clipStart(
+        s: String,
+        max: Int = 2000,
+    ): String = if (s.length <= max) s else "(${s.length - max} chars before) …" + s.takeLast(max)
 }

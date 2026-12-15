@@ -16,7 +16,7 @@ class WindowsCommandsSpec :
 
         context("under pwsh").config(enabled = Pwsh.available) {
             test("every script parses, Windows-only branches included") {
-                val odd = "C:/it's a \$x `y` [1]/job"
+                val odd = $$"C:/it's a $x `y` [1]/job"
                 val cmds =
                     listOf(
                         WindowsCommands.mkdirs(odd),
@@ -57,8 +57,7 @@ class WindowsCommandsSpec :
                           foreach ($e in $errs) { [Console]::Out.WriteLine($e.Message + ' :: ' + $e.Extent.Text); $bad++ }
                         }
                         exit $bad
-                        """
-                            .trimIndent(),
+                        """.trimIndent(),
                     )
                 val r = runner.run(check)
                 r.stdout shouldBe ""
@@ -68,7 +67,8 @@ class WindowsCommandsSpec :
             test("the encode launch passes WMI the job dir with backslashes") {
                 val script =
                     String(
-                        java.util.Base64.getDecoder()
+                        java.util.Base64
+                            .getDecoder()
                             .decode(WindowsCommands.launchEncode("C:/j", listOf("ffmpeg")).stdin!!),
                     )
                 val r =
@@ -79,8 +79,7 @@ class WindowsCommandsSpec :
                             $ast = [System.Management.Automation.Language.Parser]::ParseInput($${PsQuote.literal(script)}, [ref]$null, [ref]$errs)
                             $m = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Member.Value -eq 'Replace' -and $n.Expression.Extent.Text -eq '$d' }, $true)
                             [Console]::Out.Write($m.Extent.Text)
-                            """
-                                .trimIndent(),
+                            """.trimIndent(),
                         ),
                     )
                 val replace = r.stdout
@@ -90,11 +89,11 @@ class WindowsCommandsSpec :
             }
 
             test("exec passes args through exactly, with stdout, stderr and exit code") {
-                val args = listOf("a b", "it's", "\"q\"", "back\\slash\\", "", "\$x `y", "ünï")
+                val args = listOf("a b", "it's", "\"q\"", "back\\slash\\", "", $$"$x `y", "ünï")
                 val r =
                     runner.run(
                         WindowsCommands.exec(
-                            listOf("sh", "-c", "printf '%s|' \"\$@\"; echo err >&2; exit 4", "sh") +
+                            listOf("sh", "-c", "printf '%s|' \"$@\"; echo err >&2; exit 4", "sh") +
                                 args,
                         ),
                     )

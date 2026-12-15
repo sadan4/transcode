@@ -3,8 +3,6 @@ package zip.sadan.transcode.review
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
-import java.nio.file.Files
-import java.nio.file.Path
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -24,6 +22,10 @@ import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.probe.Ffprobe
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.time.Duration.Companion.milliseconds
 
 private fun ffmpeg(vararg args: String) {
     val p =
@@ -43,7 +45,9 @@ private class HookRunner(
         inner.run(cmd).also { if (cmd.argv.firstOrNull() in setOf("rm", "mv")) afterChange() }
 }
 
-private class Fixture(hook: (suspend () -> Unit)? = null) {
+private class Fixture(
+    hook: (suspend () -> Unit)? = null,
+) {
     val dir: Path = Files.createTempDirectory("review-spec")
     val registry = MachineRegistry(dir.resolve("control"))
     val settings = SettingsStore(dir.resolve("settings.json"))
@@ -64,8 +68,8 @@ private class Fixture(hook: (suspend () -> Unit)? = null) {
             settings,
             runner = { m -> HookRunner(registry.runner(m)) { afterChange() } },
         )
-    val source = dir.resolve("in it's.mkv").toFile()
-    val output = dir.resolve(".transcode/in it's.mkv").toFile()
+    val source: File = dir.resolve("in it's.mkv").toFile()
+    val output: File = dir.resolve(".transcode/in it's.mkv").toFile()
 
     init {
         output.parentFile.mkdirs()
@@ -127,15 +131,14 @@ private class Fixture(hook: (suspend () -> Unit)? = null) {
 
     fun job(state: JobState = JobState.AwaitingReview) =
         Job(
-                id = "j1",
-                source = Location(Machine.Local, source.path),
-                worker = Machine.Local,
-                preset = Preset.DEFAULT,
-                output = Location(Machine.Local, output.path),
-                state = state,
-                createdAt = 1,
-            )
-            .also { store.upsert(it) }
+            id = "j1",
+            source = Location(Machine.Local, source.path),
+            worker = Machine.Local,
+            preset = Preset.DEFAULT,
+            output = Location(Machine.Local, output.path),
+            state = state,
+            createdAt = 1,
+        ).also { store.upsert(it) }
 
     fun cleanup() = dir.toFile().deleteRecursively()
 }
@@ -287,10 +290,11 @@ class ReviewActionsSpec :
             val f = Fixture()
             f.clean()
             val job = f.job()
-            val results = coroutineScope {
-                listOf(async { f.actions.replace(job) }, async { f.actions.replace(job) })
-                    .awaitAll()
-            }
+            val results =
+                coroutineScope {
+                    listOf(async { f.actions.replace(job) }, async { f.actions.replace(job) })
+                        .awaitAll()
+                }
             results.count { it.isSuccess } shouldBe 1
             f.source.exists() shouldBe true
             f.output.exists() shouldBe false
@@ -304,7 +308,7 @@ class ReviewActionsSpec :
             lateinit var caller: kotlinx.coroutines.Job
             f.afterChange = {
                 caller.cancel()
-                delay(50)
+                delay(50.milliseconds)
             }
             coroutineScope {
                 caller = launch(start = CoroutineStart.UNDISPATCHED) { f.actions.replace(job) }
@@ -323,7 +327,7 @@ class ReviewActionsSpec :
             lateinit var caller: kotlinx.coroutines.Job
             f.afterChange = {
                 caller.cancel()
-                delay(50)
+                delay(50.milliseconds)
             }
             coroutineScope {
                 caller = launch(start = CoroutineStart.UNDISPATCHED) { f.actions.reject(job) }
@@ -366,24 +370,30 @@ class ReviewActionsSpec :
             f.cleanup()
         }
         test("replace and reject delete the local job dir holding the review copies") {
-            for (decide in
-                listOf<suspend (Fixture, Job) -> Result<Job>>(
-                    { f, j -> f.actions.replace(j) },
-                    { f, j -> f.actions.reject(j) },
-                )) {
+            for (
+            decide in
+            listOf<suspend (Fixture, Job) -> Result<Job>>(
+                { f, j -> f.actions.replace(j) },
+                { f, j -> f.actions.reject(j) },
+            )
+            ) {
                 val f = Fixture()
                 f.clean()
-                val jobDir = f.dir.resolve("tc/j1").toFile().apply { mkdirs() }
-                val copy = java.io.File(jobDir, "out.mkv").apply { writeText("o") }
-                val staged = java.io.File(jobDir, "in.mkv").apply { writeText("i") }
+                val jobDir =
+                    f.dir
+                        .resolve("tc/j1")
+                        .toFile()
+                        .apply { mkdirs() }
+                val copy = File(jobDir, "out.mkv").apply { writeText("o") }
+                val staged = File(jobDir, "in.mkv").apply { writeText("i") }
                 val job =
-                    f.job()
+                    f
+                        .job()
                         .copy(
                             workerJobDir = jobDir.path,
                             reviewCopy = copy.path,
                             reviewInput = staged.path,
-                        )
-                        .also { f.store.upsert(it) }
+                        ).also { f.store.upsert(it) }
                 decide(f, job).isSuccess shouldBe true
                 jobDir.exists() shouldBe false
                 f.store.get("j1")!!.let {
@@ -414,7 +424,10 @@ class ReviewActionsSpec :
             val f = Fixture()
             f.clean()
             val mp4 =
-                f.dir.resolve(".transcode/in it's.mp4").toFile().also { f.output.renameTo(it) }
+                f.dir
+                    .resolve(".transcode/in it's.mp4")
+                    .toFile()
+                    .also { f.output.renameTo(it) }
             val encoded = mp4.readBytes()
             val job =
                 f.job().copy(output = Location(Machine.Local, mp4.path)).also { f.store.upsert(it) }
@@ -431,10 +444,17 @@ class ReviewActionsSpec :
             val f = Fixture()
             f.clean()
             val mp4 =
-                f.dir.resolve(".transcode/in it's.mp4").toFile().also { f.output.renameTo(it) }
+                f.dir
+                    .resolve(".transcode/in it's.mp4")
+                    .toFile()
+                    .also { f.output.renameTo(it) }
             val job =
                 f.job().copy(output = Location(Machine.Local, mp4.path)).also { f.store.upsert(it) }
-            val other = f.dir.resolve("in it's.mp4").toFile().apply { writeText("other") }
+            val other =
+                f.dir
+                    .resolve("in it's.mp4")
+                    .toFile()
+                    .apply { writeText("other") }
             val r = f.actions.replace(job)
             r.isFailure shouldBe true
             r.exceptionOrNull()!!.message!! shouldContain "already exists"
@@ -460,7 +480,11 @@ class ReviewActionsSpec :
         test("replace retried after the move only deletes the original") {
             val f = Fixture()
             f.clean()
-            val target = f.dir.resolve("in it's.mp4").toFile().also { f.output.renameTo(it) }
+            val target =
+                f.dir
+                    .resolve("in it's.mp4")
+                    .toFile()
+                    .also { f.output.renameTo(it) }
             val job =
                 f.job().copy(output = Location(Machine.Local, target.path)).also {
                     f.store.upsert(it)
@@ -476,26 +500,28 @@ class ReviewActionsSpec :
             val f = Fixture()
             f.clean()
             val job =
-                f.job()
+                f
+                    .job()
                     .copy(
                         output =
                             Location(
                                 Machine.Remote("transcode-no-such-host.invalid"),
                                 "/x/out.mkv",
                             ),
-                    )
-                    .also { f.store.upsert(it) }
+                    ).also { f.store.upsert(it) }
             f.actions.replace(job).isFailure shouldBe true
             f.source.exists() shouldBe true
             f.cleanup()
         }
 
         test("replace and reject remove the temp dir once empty") {
-            for (decide in
-                listOf<suspend (Fixture, Job) -> Result<Job>>(
-                    { f, j -> f.actions.replace(j) },
-                    { f, j -> f.actions.reject(j) },
-                )) {
+            for (
+            decide in
+            listOf<suspend (Fixture, Job) -> Result<Job>>(
+                { f, j -> f.actions.replace(j) },
+                { f, j -> f.actions.reject(j) },
+            )
+            ) {
                 val f = Fixture()
                 f.clean()
                 decide(f, f.job()).isSuccess shouldBe true
@@ -507,7 +533,7 @@ class ReviewActionsSpec :
         test("the temp dir stays while another encode is in it") {
             val f = Fixture()
             f.clean()
-            val other = java.io.File(f.output.parentFile, "other.mkv").apply { writeText("x") }
+            val other = File(f.output.parentFile, "other.mkv").apply { writeText("x") }
             f.actions.replace(f.job()).isSuccess shouldBe true
             other.exists() shouldBe true
             f.cleanup()
@@ -531,18 +557,20 @@ class ReviewActionsSpec :
         }
 
         test("replaceTarget keeps the original's folder and name with the output's extension") {
-            fun target(src: String, out: String) =
-                ReviewActions.replaceTarget(
-                        Job(
-                            id = "j",
-                            source = Location(Machine.Local, src),
-                            worker = Machine.Local,
-                            preset = Preset.DEFAULT,
-                            output = Location(Machine.Local, out),
-                            createdAt = 1,
-                        ),
-                    )
-                    .path
+            fun target(
+                src: String,
+                out: String,
+            ) = ReviewActions
+                .replaceTarget(
+                    Job(
+                        id = "j",
+                        source = Location(Machine.Local, src),
+                        worker = Machine.Local,
+                        preset = Preset.DEFAULT,
+                        output = Location(Machine.Local, out),
+                        createdAt = 1,
+                    ),
+                ).path
             target("/m/a/show.ep1.mp4", "/m/av1/a/show.ep1.mkv") shouldBe "/m/a/show.ep1.mkv"
             target("/m/a/movie.mkv", "/m/av1/a/movie.mkv") shouldBe "/m/a/movie.mkv"
             target("/m/a/noext", "/m/av1/a/noext.mkv") shouldBe "/m/a/noext.mkv"
@@ -552,8 +580,12 @@ class ReviewActionsSpec :
         test("a job dir that is not named after the job is never deleted") {
             val f = Fixture()
             f.clean()
-            val other = f.dir.resolve("tc/other").toFile().apply { mkdirs() }
-            val copy = java.io.File(other, "out.mkv").apply { writeText("o") }
+            val other =
+                f.dir
+                    .resolve("tc/other")
+                    .toFile()
+                    .apply { mkdirs() }
+            val copy = File(other, "out.mkv").apply { writeText("o") }
             val job =
                 f.job().copy(workerJobDir = other.path, reviewCopy = copy.path).also {
                     f.store.upsert(it)

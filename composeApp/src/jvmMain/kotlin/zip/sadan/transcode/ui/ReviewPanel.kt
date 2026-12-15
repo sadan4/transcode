@@ -2,7 +2,6 @@ package zip.sadan.transcode.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import zip.sadan.transcode.AppModel
@@ -36,6 +34,7 @@ import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.probe.ProbeResult
 import zip.sadan.transcode.review.ReviewActions
 import zip.sadan.transcode.review.VerifyReport
+import java.util.Locale
 
 private val logger = KotlinLogging.logger {}
 
@@ -48,7 +47,11 @@ private class ReviewData(
 )
 
 @Composable
-fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
+fun ReviewPanel(
+    model: AppModel,
+    job: Job,
+    onClose: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var data by remember(job.id) { mutableStateOf<ReviewData?>(null) }
     var error by remember(job.id) { mutableStateOf<String?>(null) }
@@ -65,7 +68,10 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
     }
 
     /** Runs [block], showing any failure inline. */
-    fun act(durable: Boolean = false, block: suspend () -> Unit) {
+    fun act(
+        durable: Boolean = false,
+        block: suspend () -> Unit,
+    ) {
         error = null
         val run: (suspend () -> Unit) -> Unit =
             if (durable) model::launch else { b -> scope.launch { b() } }
@@ -99,7 +105,8 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
         title = { Text("Review: ${job.output.path.substringAfterLast('/')}") },
         text = {
             Column(
-                Modifier.widthIn(min = 560.dp)
+                Modifier
+                    .widthIn(min = 560.dp)
                     .heightIn(max = 520.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -130,8 +137,9 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
                             String.format(Locale.ROOT, "Saved %.1f%%", r.savedPercent),
                             style = MaterialTheme.typography.titleSmall,
                         )
-                        if (r.issues.isEmpty())
+                        if (r.issues.isEmpty()) {
                             Text("No issues found", style = MaterialTheme.typography.bodySmall)
+                        }
                         r.issues.forEach {
                             Text(
                                 "⚠ ${it.message}",
@@ -146,12 +154,14 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
                 }
                 if (downloadActive) {
                     val p = downloading
-                    if (p == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else
+                    if (p == null) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else {
                         LinearProgressIndicator(
                             progress = { p.toFloat().coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth(),
                         )
+                    }
                 }
                 error?.let {
                     Text(
@@ -160,7 +170,6 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                @OptIn(ExperimentalLayoutApi::class)
                 FlowRow {
                     TextButton(onClick = { act { model.player.playOutput(job) } }) {
                         Text("Play output")
@@ -269,7 +278,12 @@ fun ReviewPanel(model: AppModel, job: Job, onClose: () -> Unit) {
 }
 
 @Composable
-private fun Side(title: String, probe: ProbeResult?, size: Long?, modifier: Modifier) {
+private fun Side(
+    title: String,
+    probe: ProbeResult?,
+    size: Long?,
+    modifier: Modifier = Modifier,
+) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(title, style = MaterialTheme.typography.titleSmall)
         if (probe == null) {
@@ -281,7 +295,9 @@ private fun Side(title: String, probe: ProbeResult?, size: Long?, modifier: Modi
             style = MaterialTheme.typography.bodySmall,
         )
         Text(
-            "Duration: ${probe.format.durationSec?.takeIf { it.isFinite() }?.let(::formatDuration) ?: "unknown"}",
+            "Duration: ${probe.format.durationSec
+                ?.takeIf { it.isFinite() }
+                ?.let(::formatDuration) ?: "unknown"}",
             style = MaterialTheme.typography.bodySmall,
         )
         probe.streams.forEach { Text(it.summary(), style = MaterialTheme.typography.bodySmall) }

@@ -1,5 +1,9 @@
 package zip.sadan.transcode.fs
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import zip.sadan.transcode.fs.FileLister.Companion.matching
+import zip.sadan.transcode.fs.FileLister.Companion.sortedForList
 import java.io.IOException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -7,15 +11,12 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import zip.sadan.transcode.fs.FileLister.Companion.matching
-import zip.sadan.transcode.fs.FileLister.Companion.sortedForList
 
 class LocalFileLister : FileLister {
     override suspend fun list(dir: String): List<FileEntry> =
         withContext(Dispatchers.IO) {
-            Files.newDirectoryStream(Path.of(dir))
+            Files
+                .newDirectoryStream(Path.of(dir))
                 .use { stream ->
                     stream.mapNotNull { p ->
                         try {
@@ -41,11 +42,13 @@ class LocalFileLister : FileLister {
                             null
                         }
                     }
-                }
-                .sortedForList()
+                }.sortedForList()
         }
 
-    override suspend fun listRecursive(dir: String, extensions: Set<String>): List<FileEntry> =
+    override suspend fun listRecursive(
+        dir: String,
+        extensions: Set<String>,
+    ): List<FileEntry> =
         withContext(Dispatchers.IO) {
             val out = mutableListOf<FileEntry>()
             // A symlinked root is not followed by walkFileTree, so walk its target and re-prefix
@@ -60,12 +63,14 @@ class LocalFileLister : FileLister {
                     ): FileVisitResult {
                         if (
                             !attrs.isDirectory &&
-                                (!attrs.isSymbolicLink || Files.isRegularFile(file))
+                            (!attrs.isSymbolicLink || Files.isRegularFile(file))
                         ) {
                             val size =
-                                if (attrs.isSymbolicLink)
+                                if (attrs.isSymbolicLink) {
                                     runCatching { Files.size(file) }.getOrDefault(0L)
-                                else attrs.size()
+                                } else {
+                                    attrs.size()
+                                }
                             out +=
                                 FileEntry(
                                     file.fileName.toString(),
@@ -78,8 +83,10 @@ class LocalFileLister : FileLister {
                         return FileVisitResult.CONTINUE
                     }
 
-                    override fun visitFileFailed(file: Path, exc: IOException) =
-                        FileVisitResult.CONTINUE
+                    override fun visitFileFailed(
+                        file: Path,
+                        exc: IOException,
+                    ) = FileVisitResult.CONTINUE
                 },
             )
             out.matching(extensions)
@@ -99,8 +106,10 @@ class LocalFileLister : FileLister {
                         return FileVisitResult.CONTINUE
                     }
 
-                    override fun visitFileFailed(file: Path, exc: IOException) =
-                        FileVisitResult.CONTINUE
+                    override fun visitFileFailed(
+                        file: Path,
+                        exc: IOException,
+                    ) = FileVisitResult.CONTINUE
                 },
             )
             total

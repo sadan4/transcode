@@ -113,9 +113,12 @@ object CodecGuide {
                 ),
         )
 
-    fun qualityHint(codec: VideoCodec, crf: Int): String {
+    fun qualityHint(
+        codec: VideoCodec,
+        crf: Int,
+    ): String {
         // Upper bounds of: near transparent, high, good; anything above is small.
-        val (transparent, high, good) =
+        val [transparent, high, good] =
             when (codec) {
                 VideoCodec.AV1_SVT -> Triple(20, 30, 40)
                 VideoCodec.HEVC_X265 -> Triple(18, 24, 28)
@@ -131,9 +134,12 @@ object CodecGuide {
         } + ". Lower is better quality and bigger."
     }
 
-    fun speedHint(codec: VideoCodec, speed: String): String =
+    fun speedHint(
+        codec: VideoCodec,
+        speed: String,
+    ): String =
         when (codec) {
-            VideoCodec.AV1_SVT ->
+            VideoCodec.AV1_SVT -> {
                 when (speed.toIntOrNull() ?: -1) {
                     in 0..3 -> "Very slow, best compression"
                     in 4..6 -> "Slow, recommended for archiving"
@@ -141,44 +147,76 @@ object CodecGuide {
                     in 10..13 -> "Fast, larger files"
                     else -> "Unknown preset"
                 }
+            }
+
             VideoCodec.HEVC_X265,
-            VideoCodec.H264_X264 ->
+            VideoCodec.H264_X264,
+            -> {
                 when (speed) {
                     "ultrafast",
                     "superfast",
                     "veryfast",
-                    "faster" -> "Fast, larger files"
+                    "faster",
+                    -> "Fast, larger files"
+
                     "fast",
-                    "medium" -> "Balanced"
+                    "medium",
+                    -> "Balanced"
+
                     "slow",
-                    "slower" -> "Slow, smaller files"
+                    "slower",
+                    -> "Slow, smaller files"
+
                     "veryslow" -> "Very slow, small extra gains"
+
                     else -> "Unknown preset"
                 }
-            VideoCodec.VP9 ->
+            }
+
+            VideoCodec.VP9 -> {
                 when (speed.toIntOrNull() ?: -1) {
                     0,
-                    1 -> "Very slow, best compression"
+                    1,
+                    -> "Very slow, best compression"
+
                     2,
-                    3 -> "Balanced"
+                    3,
+                    -> "Balanced"
+
                     4,
-                    5 -> "Fast, larger files"
+                    5,
+                    -> "Fast, larger files"
+
                     else -> "Unknown speed"
                 }
-            VideoCodec.COPY -> "Not used when copying"
+            }
+
+            VideoCodec.COPY -> {
+                "Not used when copying"
+            }
         }
 
     fun bitDepthHint(codec: VideoCodec): String =
         when (codec) {
-            VideoCodec.AV1_SVT ->
+            VideoCodec.AV1_SVT -> {
                 "10-bit is recommended even for 8-bit sources: slightly smaller files and less banding."
-            VideoCodec.HEVC_X265 ->
+            }
+
+            VideoCodec.HEVC_X265 -> {
                 "10-bit reduces banding and keeps HDR; nearly all H.265 players handle it."
-            VideoCodec.H264_X264 ->
+            }
+
+            VideoCodec.H264_X264 -> {
                 "Use 8-bit for compatibility. 10-bit H.264 (High 10) plays on very few devices."
-            VideoCodec.VP9 ->
+            }
+
+            VideoCodec.VP9 -> {
                 "10-bit (profile 2) keeps HDR but has less hardware decoding support than 8-bit."
-            VideoCodec.COPY -> "Not used when copying."
+            }
+
+            VideoCodec.COPY -> {
+                "Not used when copying."
+            }
         }
 
     const val FILM_GRAIN_HINT =
@@ -187,9 +225,13 @@ object CodecGuide {
     fun family(codecName: String): SourceFamily =
         when (codecName) {
             "h264" -> SourceFamily.H264
+
             "hevc" -> SourceFamily.HEVC
+
             "av1" -> SourceFamily.AV1
+
             "vp9" -> SourceFamily.VP9
+
             "prores",
             "dnxhd",
             "ffv1",
@@ -197,7 +239,9 @@ object CodecGuide {
             "huffyuv",
             "utvideo",
             "v210",
-            "cfhd" -> SourceFamily.INTERMEDIATE
+            "cfhd",
+            -> SourceFamily.INTERMEDIATE
+
             "mpeg1video",
             "mpeg2video",
             "mpeg4",
@@ -216,7 +260,9 @@ object CodecGuide {
             "theora",
             "mjpeg",
             "rv30",
-            "rv40" -> SourceFamily.LEGACY
+            "rv40",
+            -> SourceFamily.LEGACY
+
             else -> SourceFamily.OTHER
         }
 
@@ -232,13 +278,20 @@ object CodecGuide {
     private fun rank(codec: VideoCodec): Int =
         when (codec) {
             VideoCodec.H264_X264 -> 1
+
             VideoCodec.VP9,
-            VideoCodec.HEVC_X265 -> 2
+            VideoCodec.HEVC_X265,
+            -> 2
+
             VideoCodec.AV1_SVT -> 3
+
             VideoCodec.COPY -> 0
         }
 
-    private fun sameCodec(from: SourceFamily, to: VideoCodec): Boolean =
+    private fun sameCodec(
+        from: SourceFamily,
+        to: VideoCodec,
+    ): Boolean =
         when (to) {
             VideoCodec.AV1_SVT -> from == SourceFamily.AV1
             VideoCodec.HEVC_X265 -> from == SourceFamily.HEVC
@@ -251,41 +304,54 @@ object CodecGuide {
      * What re-encoding video from [from] into [to] does to size and quality; null when there's
      * nothing to say.
      */
-    fun transition(from: SourceFamily, to: VideoCodec): Note? {
+    fun transition(
+        from: SourceFamily,
+        to: VideoCodec,
+    ): Note? {
         if (to == VideoCodec.COPY || from == SourceFamily.OTHER) return null
         val head = "${from.label} → ${short(to)}:"
         return when {
-            from == SourceFamily.INTERMEDIATE ->
+            from == SourceFamily.INTERMEDIATE -> {
                 Note(
                     Severity.INFO,
                     "$head expect a huge size cut, often over 90%. The source is an editing or mastering format; keep it if you might edit again.",
                 )
-            from == SourceFamily.LEGACY ->
+            }
+
+            from == SourceFamily.LEGACY -> {
                 Note(
                     Severity.INFO,
                     "$head typically 50–80% smaller at similar quality, because older codecs are very inefficient.",
                 )
-            sameCodec(from, to) ->
+            }
+
+            sameCodec(from, to) -> {
                 Note(
                     Severity.WARN,
                     "$head re-encoding to the same codec causes generation loss. Only worth it to shrink files at a lower quality (higher CRF).",
                 )
-            from.rank > rank(to) ->
+            }
+
+            from.rank > rank(to) -> {
                 Note(
                     Severity.WARN,
                     "$head expect a bigger file at the same quality, since ${short(to)} is less efficient. Only worth it for devices that can't play ${from.label}.",
                 )
-            from.rank == rank(to) ->
+            }
+
+            from.rank == rank(to) -> {
                 Note(
                     Severity.INFO,
                     "$head similar efficiency, so little size gain. You mostly trade compatibility, with some generation loss.",
                 )
+            }
+
             else -> {
                 val saving =
-                    when {
-                        from == SourceFamily.H264 && to == VideoCodec.AV1_SVT -> "30–50%"
-                        from == SourceFamily.H264 && to == VideoCodec.HEVC_X265 -> "25–40%"
-                        from == SourceFamily.H264 -> "20–35%"
+                    when (from) {
+                        SourceFamily.H264 if to == VideoCodec.AV1_SVT -> "30–50%"
+                        SourceFamily.H264 if to == VideoCodec.HEVC_X265 -> "25–40%"
+                        SourceFamily.H264 -> "20–35%"
                         else -> "10–25%"
                     }
                 val extra =
@@ -307,9 +373,15 @@ object CodecGuide {
 
     private fun audioLabel(a: AudioFact): String =
         when {
-            a.codec == "dts" && a.profile?.contains("MA") == true -> "DTS-HD MA"
-            a.codec.startsWith("pcm_") -> "PCM"
-            else ->
+            a.codec == "dts" && a.profile?.contains("MA") == true -> {
+                "DTS-HD MA"
+            }
+
+            a.codec.startsWith("pcm_") -> {
+                "PCM"
+            }
+
+            else -> {
                 mapOf(
                     "truehd" to "TrueHD",
                     "flac" to "FLAC",
@@ -324,6 +396,7 @@ object CodecGuide {
                     "vorbis" to "Vorbis",
                     "mlp" to "MLP",
                 )[a.codec] ?: a.codec
+            }
         }
 
     private fun audioShort(a: AudioCodec): String =
@@ -340,65 +413,74 @@ object CodecGuide {
         val subtitles: Set<String>,
     )
 
-    private val CONTAINERS: Map<String, Fit> = run {
-        val mp4 =
-            Fit(
-                setOf(
-                    VideoCodec.H264_X264,
-                    VideoCodec.HEVC_X265,
-                    VideoCodec.AV1_SVT,
-                    VideoCodec.VP9,
-                ),
-                setOf(AudioCodec.AAC, AudioCodec.AC3, AudioCodec.OPUS),
-                setOf("mov_text"),
-            )
-        val ts =
-            Fit(
-                setOf(VideoCodec.H264_X264, VideoCodec.HEVC_X265),
-                setOf(AudioCodec.AAC, AudioCodec.AC3),
-                setOf("dvb_subtitle", "dvb_teletext"),
-            )
-        val asf = Fit(emptySet(), emptySet(), emptySet())
-        mapOf(
-            "mp4" to mp4,
-            "m4v" to mp4,
-            "mov" to
+    private val CONTAINERS: Map<String, Fit> =
+        run {
+            val mp4 =
+                Fit(
+                    setOf(
+                        VideoCodec.H264_X264,
+                        VideoCodec.HEVC_X265,
+                        VideoCodec.AV1_SVT,
+                        VideoCodec.VP9,
+                    ),
+                    setOf(AudioCodec.AAC, AudioCodec.AC3, AudioCodec.OPUS),
+                    setOf("mov_text"),
+                )
+            val ts =
                 Fit(
                     setOf(VideoCodec.H264_X264, VideoCodec.HEVC_X265),
                     setOf(AudioCodec.AAC, AudioCodec.AC3),
-                    setOf("mov_text"),
-                ),
-            "webm" to
-                Fit(
-                    setOf(VideoCodec.AV1_SVT, VideoCodec.VP9),
-                    setOf(AudioCodec.OPUS),
-                    setOf("webvtt"),
-                ),
-            "avi" to
-                Fit(setOf(VideoCodec.H264_X264), setOf(AudioCodec.AC3, AudioCodec.AAC), emptySet()),
-            "flv" to Fit(setOf(VideoCodec.H264_X264), setOf(AudioCodec.AAC), emptySet()),
-            "wmv" to asf,
-            "asf" to asf,
-            "ts" to ts,
-            "m2ts" to ts,
-            "mts" to ts,
-        )
-    }
+                    setOf("dvb_subtitle", "dvb_teletext"),
+                )
+            val asf = Fit(emptySet(), emptySet(), emptySet())
+            mapOf(
+                "mp4" to mp4,
+                "m4v" to mp4,
+                "mov" to
+                    Fit(
+                        setOf(VideoCodec.H264_X264, VideoCodec.HEVC_X265),
+                        setOf(AudioCodec.AAC, AudioCodec.AC3),
+                        setOf("mov_text"),
+                    ),
+                "webm" to
+                    Fit(
+                        setOf(VideoCodec.AV1_SVT, VideoCodec.VP9),
+                        setOf(AudioCodec.OPUS),
+                        setOf("webvtt"),
+                    ),
+                "avi" to
+                    Fit(setOf(VideoCodec.H264_X264), setOf(AudioCodec.AC3, AudioCodec.AAC), emptySet()),
+                "flv" to Fit(setOf(VideoCodec.H264_X264), setOf(AudioCodec.AAC), emptySet()),
+                "wmv" to asf,
+                "asf" to asf,
+                "ts" to ts,
+                "m2ts" to ts,
+                "mts" to ts,
+            )
+        }
 
     /**
      * Notes about converting files described by [facts] with [target], written to files with
      * [outputExts] (lower case, without dot). Advisory only.
      */
-    fun notes(facts: SourceFacts, target: Target, outputExts: Set<String>): List<Note> = buildList {
-        videoNotes(facts, target)
-        audioNotes(facts, target)
-        if (target.subtitles == SubtitleMode.DROP && facts.subtitles.isNotEmpty())
-            add(Note(Severity.INFO, "Subtitles are dropped."))
-        containerNotes(facts, target, outputExts)
-    }
-        .distinct()
+    fun notes(
+        facts: SourceFacts,
+        target: Target,
+        outputExts: Set<String>,
+    ): List<Note> =
+        buildList {
+            videoNotes(facts, target)
+            audioNotes(facts, target)
+            if (target.subtitles == SubtitleMode.DROP && facts.subtitles.isNotEmpty()) {
+                add(Note(Severity.INFO, "Subtitles are dropped."))
+            }
+            containerNotes(facts, target, outputExts)
+        }.distinct()
 
-    private fun MutableList<Note>.videoNotes(facts: SourceFacts, target: Target) {
+    private fun MutableList<Note>.videoNotes(
+        facts: SourceFacts,
+        target: Target,
+    ) {
         val v = target.video ?: return
         if (v == VideoCodec.COPY) {
             add(Note(Severity.INFO, "Video is copied: no quality loss and no size change."))
@@ -424,81 +506,100 @@ object CodecGuide {
                 "The output will be 10-bit H.264 (High 10), which most TVs, phones and browsers can't play. Pick 8-bit for compatibility, or another codec.",
             )
         when {
-            hdr && target.bitDepth == BitDepth.EIGHT ->
+            hdr && target.bitDepth == BitDepth.EIGHT -> {
                 add(
                     Note(
                         Severity.WARN,
                         "HDR will be lost: 8-bit output can't carry HDR, and colours will look washed out (no tone mapping is applied). Use 10-bit or same as source.",
                     ),
                 )
-            hdr && v == VideoCodec.H264_X264 ->
+            }
+
+            hdr && v == VideoCodec.H264_X264 -> {
                 add(
                     Note(
                         Severity.WARN,
                         "HDR sources need AV1 or H.265: H.264 HDR plays almost nowhere, and colours will look wrong on most players.",
                     ),
                 )
-            hdr ->
+            }
+
+            hdr -> {
                 add(
                     Note(
                         Severity.INFO,
                         "HDR is kept: the output stays 10-bit and the HDR colour tags carry over.",
                     ),
                 )
-            deep && target.bitDepth == BitDepth.EIGHT ->
+            }
+
+            deep && target.bitDepth == BitDepth.EIGHT -> {
                 add(
                     Note(
                         Severity.WARN,
                         "10-bit source forced to 8-bit: gradients such as skies and dark scenes may show banding.",
                     ),
                 )
+            }
+
             v == VideoCodec.H264_X264 &&
-                (target.bitDepth == BitDepth.TEN || (deep && target.bitDepth == BitDepth.SOURCE)) ->
+                (target.bitDepth == BitDepth.TEN || (deep && target.bitDepth == BitDepth.SOURCE)) -> {
                 add(high10)
+            }
         }
         if (hdr && v == VideoCodec.H264_X264 && target.bitDepth == BitDepth.TEN) add(high10)
     }
 
-    private fun MutableList<Note>.audioNotes(facts: SourceFacts, target: Target) {
+    private fun MutableList<Note>.audioNotes(
+        facts: SourceFacts,
+        target: Target,
+    ) {
         val a = target.audio ?: return
         if (a == AudioCodec.COPY) return
         val to = audioShort(a)
-        val (converted, copied) = facts.audio.partition(target::converts)
+        val [converted, copied] = facts.audio.partition(target::converts)
         if (copied.isNotEmpty()) {
             val labels = copied.map(::audioLabel).distinct().joinToString()
             add(
                 Note(
                     Severity.INFO,
-                    if (converted.isEmpty())
+                    if (converted.isEmpty()) {
                         "No audio track matches the preset's source codecs, so all audio is copied."
-                    else "$labels audio is copied unchanged.",
+                    } else {
+                        "$labels audio is copied unchanged."
+                    },
                 ),
             )
         }
         converted.forEach { f ->
             val from = audioLabel(f)
             when {
-                lossless(f) ->
+                lossless(f) -> {
                     add(
                         Note(
                             Severity.INFO,
                             "$from → $to: much smaller audio (often 70–90%), but no longer lossless.",
                         ),
                     )
-                f.codec == a.encoder.removePrefix("lib") ->
+                }
+
+                f.codec == a.encoder.removePrefix("lib") -> {
                     add(
                         Note(
                             Severity.WARN,
                             "$from → $to: re-encoding to the same lossy codec loses quality and saves little. Use Copy instead.",
                         ),
                     )
-                else ->
+                }
+
+                else -> {
                     add(
                         Note(
                             Severity.INFO,
                             "$from → $to: lossy to lossy loses a little quality; the size change depends on the bitrate.",
                         ),
                     )
+                }
             }
             val profile = f.profile.orEmpty()
             if (profile.contains("Atmos") || profile.contains("DTS:X")) {
@@ -510,13 +611,14 @@ object CodecGuide {
                 )
             }
             val channels = f.channels ?: 0
-            if (target.downmix && channels > 2)
+            if (target.downmix && channels > 2) {
                 add(
                     Note(
                         Severity.WARN,
                         "Surround audio ($channels channels) is downmixed to stereo.",
                     ),
                 )
+            }
             if (a == AudioCodec.AC3 && channels > 6 && !target.downmix) {
                 add(
                     Note(
@@ -537,26 +639,29 @@ object CodecGuide {
         outputExts.sorted().forEach { ext ->
             val fit = CONTAINERS[ext] ?: return@forEach
             val v = target.video
-            if (v != null && v != VideoCodec.COPY && v !in fit.video)
+            if (v != null && v != VideoCodec.COPY && v !in fit.video) {
                 add(Note(Severity.WARN, "${short(v)} video doesn't fit in .$ext files; $force."))
+            }
             val a = target.audio
             val convertsAny = target.audioFrom == null || facts.audio.any(target::converts)
-            if (a != null && a != AudioCodec.COPY && a !in fit.audio && convertsAny)
+            if (a != null && a != AudioCodec.COPY && a !in fit.audio && convertsAny) {
                 add(
                     Note(
                         Severity.WARN,
                         "${audioShort(a)} audio doesn't fit in .$ext files; $force.",
                     ),
                 )
+            }
             if (target.subtitles == SubtitleMode.COPY) {
                 val bad = facts.subtitles - fit.subtitles
-                if (bad.isNotEmpty())
+                if (bad.isNotEmpty()) {
                     add(
                         Note(
                             Severity.WARN,
                             "Copied subtitles (${bad.sorted().joinToString()}) can't go into .$ext files; $force or drop subtitles.",
                         ),
                     )
+                }
             }
         }
     }

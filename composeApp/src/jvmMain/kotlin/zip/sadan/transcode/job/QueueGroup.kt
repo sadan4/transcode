@@ -7,10 +7,14 @@ import kotlinx.serialization.Serializable
  * within a group.
  */
 @Serializable
-enum class QueueGroup(val label: String, val states: Set<JobState>) {
+enum class QueueGroup(
+    val label: String,
+    val states: Set<JobState>,
+) {
     /** Running a phase, so showing a progress bar. */
     InProgress("In progress", setOf(JobState.StagingIn, JobState.Encoding, JobState.StagingOut)),
     ReadyForReview("Ready for review", setOf(JobState.AwaitingReview)),
+
     /** Source copied onto the worker; waiting for an encode slot there. */
     Downloaded("Downloaded, waiting to encode", setOf(JobState.Staged)),
     InQueue("In queue", setOf(JobState.Queued, JobState.BlockedLowDisk, JobState.Encoded)),
@@ -18,7 +22,8 @@ enum class QueueGroup(val label: String, val states: Set<JobState>) {
         "Failed, cancelled or interrupted",
         setOf(JobState.Failed, JobState.Cancelled, JobState.Interrupted),
     ),
-    Done("Replaced or rejected", setOf(JobState.Accepted, JobState.Rejected));
+    Done("Replaced or rejected", setOf(JobState.Accepted, JobState.Rejected)),
+    ;
 
     companion object {
         val DEFAULT_ORDER: List<QueueGroup> = entries
@@ -44,17 +49,26 @@ enum class QueueGroup(val label: String, val states: Set<JobState>) {
          * [jobs] (in queue order) grouped by [order]; stable, so queue order holds within each
          * group.
          */
-        fun sort(jobs: List<Job>, order: List<QueueGroup>): List<Job> {
-            val rank = normalize(order).withIndex().associate { (i, g) -> g to i }
+        fun sort(
+            jobs: List<Job>,
+            order: List<QueueGroup>,
+        ): List<Job> {
+            val rank = normalize(order).withIndex().associate { [i, g] -> g to i }
             return jobs.sortedBy { rank.getValue(of(it.state)) }
         }
 
         /**
-         * The [JobStore.move] delta that swaps job [id] with its neighbour one step in [direction]
-         * (-1 up, 1 down) in [sorted] (the [sort] of [jobs]), or null when that neighbour is
-         * missing or in another group (moving across groups would change nothing on screen).
+         * The [zip.sadan.transcode.store.JobStore.move] delta that swaps job [id] with its
+         * neighbour one step in [direction] (-1 up, 1 down) in [sorted] (the [sort] of [jobs]), or
+         * null when that neighbour is missing or in another group (moving across groups would
+         * change nothing on screen).
          */
-        fun moveDelta(jobs: List<Job>, sorted: List<Job>, id: String, direction: Int): Int? {
+        fun moveDelta(
+            jobs: List<Job>,
+            sorted: List<Job>,
+            id: String,
+            direction: Int,
+        ): Int? {
             val at = sorted.indexOfFirst { it.id == id }
             if (at < 0) return null
             val neighbour = sorted.getOrNull(at + direction) ?: return null

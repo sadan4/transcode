@@ -5,15 +5,23 @@ import zip.sadan.transcode.store.MachineSettings
 
 /** POSIX `sh` and coreutils. Paths are passed as argv, never spliced into a script. */
 object PosixCommands : RemoteCommands {
-    private fun sh(script: String, vararg args: String) =
-        Cmd(listOf("sh", "-c", script, "sh") + args)
+    private fun sh(
+        script: String,
+        vararg args: String,
+    ) = Cmd(listOf("sh", "-c", script, "sh") + args)
 
     override fun mkdirs(dir: String) = Cmd(listOf("mkdir", "-p", "--", dir))
 
-    override fun copy(from: String, to: String) = Cmd(listOf("cp", "--", from, to))
+    override fun copy(
+        from: String,
+        to: String,
+    ) = Cmd(listOf("cp", "--", from, to))
 
-    override fun move(from: String, to: String, overwrite: Boolean) =
-        Cmd(listOf("mv", if (overwrite) "-f" else "-n", "--", from, to))
+    override fun move(
+        from: String,
+        to: String,
+        overwrite: Boolean,
+    ) = Cmd(listOf("mv", if (overwrite) "-f" else "-n", "--", from, to))
 
     override fun remove(path: String) = Cmd(listOf("rm", "-f", "--", path))
 
@@ -29,35 +37,45 @@ object PosixCommands : RemoteCommands {
 
     override fun readText(path: String) = Cmd(listOf("cat", "--", path))
 
-    override fun tailLines(path: String, n: Int) =
-        Cmd(listOf("tail", "-n", n.toString(), "--", path))
+    override fun tailLines(
+        path: String,
+        n: Int,
+    ) = Cmd(listOf("tail", "-n", n.toString(), "--", path))
 
-    override fun fileSize(path: String) = sh("wc -c < \"\$1\"", path)
+    override fun fileSize(path: String) = sh($$"wc -c < \"$1\"", path)
 
     override fun existingPaths(paths: List<String>) =
         sh(
-            "for f; do [ -e \"\$f\" ] && printf '%s\\0' \"\$f\"; done; exit 0",
+            $$"for f; do [ -e \"$f\" ] && printf '%s\\0' \"$f\"; done; exit 0",
             *paths.toTypedArray(),
         )
 
-    override fun freeBytes(dir: String) = sh("mkdir -p -- \"\$1\" && df -Pk -- \"\$1\"", dir)
+    override fun freeBytes(dir: String) = sh($$"mkdir -p -- \"$1\" && df -Pk -- \"$1\"", dir)
 
     override fun parseFreeBytes(output: String) = DiskFree.parseDf(output)
 
     override fun exec(argv: List<String>) = Cmd(argv)
 
-    override fun streamFrom(path: String, offset: Long) =
-        Cmd(listOf("tail", "-c", "+${offset + 1}", "--", path))
+    override fun streamFrom(
+        path: String,
+        offset: Long,
+    ) = Cmd(listOf("tail", "-c", "+${offset + 1}", "--", path))
 
-    override fun capabilityProbe(settings: MachineSettings) =
-        Cmd(listOf("sh", "-c", Capabilities.script(settings)))
+    override fun capabilityProbe(settings: MachineSettings) = Cmd(listOf("sh", "-c", Capabilities.script(settings)))
 
-    override fun launchEncode(jobDir: String, argv: List<String>) =
-        Cmd(listOf("sh", "-c", EncodeScripts.launchScript(jobDir, argv)))
+    override fun launchEncode(
+        jobDir: String,
+        argv: List<String>,
+    ) = Cmd(listOf("sh", "-c", EncodeScripts.launchScript(jobDir, argv)))
 
-    override fun encodeStatus(jobDir: String, pid: Long) =
-        Cmd(listOf("sh", "-c", EncodeScripts.statusScript(jobDir, pid)))
+    override fun encodeStatus(
+        jobDir: String,
+        pid: Long,
+    ) = Cmd(listOf("sh", "-c", EncodeScripts.statusScript(jobDir, pid)))
 
-    override fun signalEncode(jobDir: String, pid: Long, signal: String) =
-        Cmd(listOf("sh", "-c", EncodeScripts.signalScript(jobDir, pid, signal)))
+    override fun signalEncode(
+        jobDir: String,
+        pid: Long,
+        signal: String,
+    ) = Cmd(listOf("sh", "-c", EncodeScripts.signalScript(jobDir, pid, signal)))
 }

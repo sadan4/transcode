@@ -83,11 +83,15 @@ data class Job(
     fun nextPhase(): Phase? =
         when (state) {
             JobState.Queued,
-            JobState.BlockedLowDisk -> if (needsCopy) Phase.StageIn else Phase.Encode
+            JobState.BlockedLowDisk,
+            -> if (needsCopy) Phase.StageIn else Phase.Encode
 
             JobState.Staged -> Phase.Encode
+
             JobState.Encoding -> if (encodePid != null) Phase.Encode else null
+
             JobState.Encoded -> Phase.StageOut
+
             else -> null
         }
 

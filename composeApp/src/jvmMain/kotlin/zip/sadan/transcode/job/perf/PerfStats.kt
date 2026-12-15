@@ -1,16 +1,16 @@
 package zip.sadan.transcode.job.perf
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.json.Json
+import zip.sadan.transcode.machine.Machine
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.exists
 import kotlin.io.path.readText
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.serialization.json.Json
-import zip.sadan.transcode.machine.Machine
 
 private val logger = KotlinLogging.logger {}
 
@@ -20,16 +20,23 @@ private val logger = KotlinLogging.logger {}
  * and override the stored link rate while they run, so a link that just slowed down is seen before
  * its copy finishes.
  */
-class PerfStats(private val file: Path) : PerfRecorder {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-        prettyPrint = true
-    }
+class PerfStats(
+    private val file: Path,
+) : PerfRecorder {
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+            prettyPrint = true
+        }
     private val state = MutableStateFlow(load())
     val data: StateFlow<PerfData> = state
 
-    private data class Live(val from: String, val to: String, val bytesPerSec: Double)
+    private data class Live(
+        val from: String,
+        val to: String,
+        val bytesPerSec: Double,
+    )
 
     private val live = ConcurrentHashMap<String, Live>()
 
@@ -39,10 +46,15 @@ class PerfStats(private val file: Path) : PerfRecorder {
             state.value,
             live.values
                 .groupBy { it.from to it.to }
-                .mapValues { (_, l) -> l.map { it.bytesPerSec }.average() },
+                .mapValues { [_, l] -> l.map { it.bytesPerSec }.average() },
         )
 
-    override fun encode(machine: Machine, preset: String, pixelRate: Double?, byteRate: Double?) {
+    override fun encode(
+        machine: Machine,
+        preset: String,
+        pixelRate: Double?,
+        byteRate: Double?,
+    ) {
         if (pixelRate.usable() == null && byteRate.usable() == null) return
         update { d ->
             val old = d.encode.firstOrNull { it.machine == machine.id && it.preset == preset }
@@ -58,7 +70,11 @@ class PerfStats(private val file: Path) : PerfRecorder {
         }
     }
 
-    override fun transfer(from: Machine, to: Machine, bytesPerSec: Double) {
+    override fun transfer(
+        from: Machine,
+        to: Machine,
+        bytesPerSec: Double,
+    ) {
         val rate = bytesPerSec.usable() ?: return
         update { d ->
             val old = d.links.firstOrNull { it.from == from.id && it.to == to.id }
@@ -68,12 +84,20 @@ class PerfStats(private val file: Path) : PerfRecorder {
         }
     }
 
-    override fun live(key: String, from: Machine, to: Machine, bytesPerSec: Double?) {
+    override fun live(
+        key: String,
+        from: Machine,
+        to: Machine,
+        bytesPerSec: Double?,
+    ) {
         val rate = bytesPerSec.usable()
         if (rate == null) live.remove(key) else live[key] = Live(from.id, to.id, rate)
     }
 
-    override fun outRatio(preset: String, ratio: Double) {
+    override fun outRatio(
+        preset: String,
+        ratio: Double,
+    ) {
         val r = ratio.usable() ?: return
         update { d ->
             val old = d.outRatios.firstOrNull { it.preset == preset }
@@ -88,12 +112,14 @@ class PerfStats(private val file: Path) : PerfRecorder {
      */
     fun reset(machine: Machine? = null) {
         update { d ->
-            if (machine == null) PerfData()
-            else
+            if (machine == null) {
+                PerfData()
+            } else {
                 d.copy(
                     encode = d.encode.filter { it.machine != machine.id },
                     links = d.links.filter { it.from != machine.id && it.to != machine.id },
                 )
+            }
         }
     }
 
@@ -148,7 +174,10 @@ class PerfStats(private val file: Path) : PerfRecorder {
         /** Weight of the newest sample. */
         const val ALPHA = 0.3
 
-        internal fun ewma(old: Double?, sample: Double?): Double? =
+        internal fun ewma(
+            old: Double?,
+            sample: Double?,
+        ): Double? =
             when {
                 sample == null -> old
                 old == null -> sample

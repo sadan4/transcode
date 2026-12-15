@@ -4,10 +4,6 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
-import java.nio.file.Files
-import java.nio.file.Path
-import java.security.MessageDigest
-import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -20,12 +16,15 @@ import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.machine.WindowsCommands
 import zip.sadan.transcode.store.MachineSettings
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.UUID
 
 private val sshHost: String? = System.getenv("TRANSCODE_SSH_TEST_HOST")
 private val windowsHost: String? = System.getenv("TRANSCODE_SSH_WINDOWS_TEST_HOST")
 
-private fun sha256(bytes: ByteArray): String =
-    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
 class TransferSpec :
     FunSpec({
@@ -58,10 +57,10 @@ class TransferSpec :
             try {
                 val registry = MachineRegistry(dir.resolve("ctl"))
                 val transfer = Transfer(registry, { true }, { dir.resolve("hop-$it").toString() })
-                val src = dir.resolve("it's a \$test \"x\".mkv")
+                val src = dir.resolve($$"it's a $test \"x\".mkv")
                 val bytes = ByteArray(4096) { it.toByte() }
                 Files.write(src, bytes)
-                val dst = dir.resolve("a/b/c/it's a \$test \"x\".mkv")
+                val dst = dir.resolve($$"a/b/c/it's a $test \"x\".mkv")
                 transfer.copy(
                     "j",
                     Location(Machine.Local, src.toString()),
@@ -95,15 +94,15 @@ class TransferSpec :
                         { true },
                         { dir.resolve("hop-$it").toString() },
                     )
-                val err = runCatching {
-                    transfer.copy(
-                        "j",
-                        Location(Machine.Local, dir.resolve("missing").toString()),
-                        Location(Machine.Local, dir.resolve("x/y").toString()),
-                        onProgress = {},
-                    )
-                }
-                    .exceptionOrNull()
+                val err =
+                    runCatching {
+                        transfer.copy(
+                            "j",
+                            Location(Machine.Local, dir.resolve("missing").toString()),
+                            Location(Machine.Local, dir.resolve("x/y").toString()),
+                            onProgress = {},
+                        )
+                    }.exceptionOrNull()
                 (err is TransferException) shouldBe true
             } finally {
                 dir.toFile().deleteRecursively()
@@ -148,10 +147,10 @@ class TransferSpec :
                         { blocker.resolve("hop-$it").toString() },
                     )
                 transfer.leg = { _, _, _ -> error("no leg may run") }
-                val err = runCatching {
-                    transfer.copyViaHop("j", remoteA, remoteB, onProgress = {})
-                }
-                    .exceptionOrNull()
+                val err =
+                    runCatching {
+                        transfer.copyViaHop("j", remoteA, remoteB, onProgress = {})
+                    }.exceptionOrNull()
                 (err is TransferException) shouldBe true
                 err!!.message!! shouldContain "cannot create hop dir"
             } finally {
@@ -207,7 +206,7 @@ class TransferSpec :
                 val local = dir.resolve("src.bin")
                 Files.write(local, bytes)
 
-                val r1 = Location(host, "$remoteDir/up/it's a \$test.bin")
+                val r1 = Location(host, $$"$$remoteDir/up/it's a $test.bin")
                 transfer.copy("j", Location(Machine.Local, local.toString()), r1, onProgress = {})
 
                 val back = dir.resolve("down/back.bin")
@@ -219,7 +218,7 @@ class TransferSpec :
                 val back2 = dir.resolve("down/back2.bin")
                 transfer.copy("j", r2, Location(Machine.Local, back2.toString()), onProgress = {})
                 sha256(Files.readAllBytes(back2)) shouldBe expected
-                Files.exists(dir.resolve("hop-j/it's a \$test.bin")) shouldBe false
+                Files.exists(dir.resolve($$"hop-j/it's a $test.bin")) shouldBe false
             } finally {
                 registry.runner(host).run(listOf("rm", "-rf", "--", remoteDir))
                 dir.toFile().deleteRecursively()
@@ -245,7 +244,7 @@ class TransferSpec :
                 val local = dir.resolve("src.bin")
                 Files.write(local, bytes)
 
-                val r1 = Location(host, "$remoteDir/up/it's a \$test [1].bin")
+                val r1 = Location(host, $$"$$remoteDir/up/it's a $test [1].bin")
                 transfer.copy("j", Location(Machine.Local, local.toString()), r1, onProgress = {})
                 val r2 = Location(host, "$remoteDir/same/copy.bin")
                 transfer.copy("j", r1, r2, onProgress = {})

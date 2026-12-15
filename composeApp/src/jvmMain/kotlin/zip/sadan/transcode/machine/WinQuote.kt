@@ -13,11 +13,15 @@ object WinQuote {
         var backslashes = 0
         for (c in arg) {
             when (c) {
-                '\\' -> backslashes++
+                '\\' -> {
+                    backslashes++
+                }
+
                 '"' -> {
                     sb.append("\\".repeat(backslashes * 2 + 1)).append('"')
                     backslashes = 0
                 }
+
                 else -> {
                     sb.append("\\".repeat(backslashes)).append(c)
                     backslashes = 0

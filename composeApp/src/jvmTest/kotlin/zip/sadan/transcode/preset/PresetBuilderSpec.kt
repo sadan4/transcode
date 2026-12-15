@@ -16,20 +16,20 @@ class PresetBuilderSpec :
         test("default builder is SVT-AV1 10-bit, copying audio and subtitles") {
             PresetBuilder().toArgs() shouldBe
                 maps +
-                    listOf(
-                        "-c:v",
-                        "libsvtav1",
-                        "-crf",
-                        "30",
-                        "-preset",
-                        "6",
-                        "-pix_fmt",
-                        "yuv420p10le",
-                        "-c:a",
-                        "copy",
-                        "-c:s",
-                        "copy",
-                    )
+                listOf(
+                    "-c:v",
+                    "libsvtav1",
+                    "-crf",
+                    "30",
+                    "-preset",
+                    "6",
+                    "-pix_fmt",
+                    "yuv420p10le",
+                    "-c:a",
+                    "copy",
+                    "-c:s",
+                    "copy",
+                )
         }
 
         test("x265 with named speed, 8-bit and a height cap") {
@@ -38,72 +38,71 @@ class PresetBuilderSpec :
                 .copy(bitDepth = BitDepth.EIGHT, maxHeight = 1080)
                 .toArgs() shouldBe
                 maps +
-                    listOf(
-                        "-c:v",
-                        "libx265",
-                        "-crf",
-                        "22",
-                        "-preset",
-                        "medium",
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-vf",
-                        "scale=-2:'min(1080,ih)'",
-                        "-c:a",
-                        "copy",
-                        "-c:s",
-                        "copy",
-                    )
+                listOf(
+                    "-c:v",
+                    "libx265",
+                    "-crf",
+                    "22",
+                    "-preset",
+                    "medium",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-vf",
+                    "scale=-2:'min(1080,ih)'",
+                    "-c:a",
+                    "copy",
+                    "-c:s",
+                    "copy",
+                )
         }
 
         test("x264 keeps source bit depth by default") {
             PresetBuilder().withVideo(VideoCodec.H264_X264).toArgs() shouldBe
                 maps +
-                    listOf(
-                        "-c:v",
-                        "libx264",
-                        "-crf",
-                        "20",
-                        "-preset",
-                        "slow",
-                        "-c:a",
-                        "copy",
-                        "-c:s",
-                        "copy",
-                    )
+                listOf(
+                    "-c:v",
+                    "libx264",
+                    "-crf",
+                    "20",
+                    "-preset",
+                    "slow",
+                    "-c:a",
+                    "copy",
+                    "-c:s",
+                    "copy",
+                )
         }
 
         test("VP9 uses constant quality mode") {
             PresetBuilder().withVideo(VideoCodec.VP9).toArgs() shouldBe
                 maps +
-                    listOf(
-                        "-c:v",
-                        "libvpx-vp9",
-                        "-crf",
-                        "32",
-                        "-b:v",
-                        "0",
-                        "-deadline",
-                        "good",
-                        "-cpu-used",
-                        "2",
-                        "-c:a",
-                        "copy",
-                        "-c:s",
-                        "copy",
-                    )
+                listOf(
+                    "-c:v",
+                    "libvpx-vp9",
+                    "-crf",
+                    "32",
+                    "-b:v",
+                    "0",
+                    "-deadline",
+                    "good",
+                    "-cpu-used",
+                    "2",
+                    "-c:a",
+                    "copy",
+                    "-c:s",
+                    "copy",
+                )
         }
 
         test("copy video ignores encoder options") {
             PresetBuilder(
-                    video = VideoCodec.COPY,
-                    quality = 30,
-                    speed = "6",
-                    bitDepth = BitDepth.TEN,
-                    filmGrain = 8,
-                    maxHeight = 720,
-                )
-                .toArgs() shouldBe maps + listOf("-c:v", "copy", "-c:a", "copy", "-c:s", "copy")
+                video = VideoCodec.COPY,
+                quality = 30,
+                speed = "6",
+                bitDepth = BitDepth.TEN,
+                filmGrain = 8,
+                maxHeight = 720,
+            ).toArgs() shouldBe maps + listOf("-c:v", "copy", "-c:a", "copy", "-c:s", "copy")
         }
 
         test("null quality and speed leave encoder defaults") {
@@ -119,13 +118,12 @@ class PresetBuilderSpec :
 
         test("audio encode with bitrate and downmix, dropped subtitles, extra args last") {
             PresetBuilder(
-                    audio = AudioCodec.OPUS,
-                    audioBitrateK = 128,
-                    stereoDownmix = true,
-                    subtitles = SubtitleMode.DROP,
-                    extraArgs = listOf("-metadata", "title="),
-                )
-                .toArgs() shouldBe
+                audio = AudioCodec.OPUS,
+                audioBitrateK = 128,
+                stereoDownmix = true,
+                subtitles = SubtitleMode.DROP,
+                extraArgs = listOf("-metadata", "title="),
+            ).toArgs() shouldBe
                 listOf(
                     "-map",
                     "0:V",
@@ -202,30 +200,30 @@ class PresetBuilderSpec :
                 )
             b.toArgs(listOf("aac", "flac", "flac")) shouldBe
                 maps +
-                    listOf(
-                        "-c:v",
-                        "copy",
-                        "-c:a",
-                        "copy",
-                        "-c:a:1",
-                        "libopus",
-                        "-b:a:1",
-                        "128k",
-                        "-ac:a:1",
-                        "2",
-                        "-filter:a:1",
-                        OPUS_LAYOUTS,
-                        "-c:a:2",
-                        "libopus",
-                        "-b:a:2",
-                        "128k",
-                        "-ac:a:2",
-                        "2",
-                        "-filter:a:2",
-                        OPUS_LAYOUTS,
-                        "-c:s",
-                        "copy",
-                    )
+                listOf(
+                    "-c:v",
+                    "copy",
+                    "-c:a",
+                    "copy",
+                    "-c:a:1",
+                    "libopus",
+                    "-b:a:1",
+                    "128k",
+                    "-ac:a:1",
+                    "2",
+                    "-filter:a:1",
+                    OPUS_LAYOUTS,
+                    "-c:a:2",
+                    "libopus",
+                    "-b:a:2",
+                    "128k",
+                    "-ac:a:2",
+                    "2",
+                    "-filter:a:2",
+                    OPUS_LAYOUTS,
+                    "-c:s",
+                    "copy",
+                )
         }
 
         test("audio limited to a codec the file lacks, or with unknown tracks, copies all audio") {

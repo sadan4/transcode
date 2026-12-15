@@ -1,9 +1,6 @@
 package zip.sadan.transcode
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.nio.file.Path
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.io.path.Path
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -32,6 +29,9 @@ import zip.sadan.transcode.review.StreamServer
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
 import zip.sadan.transcode.ui.BrowserState
+import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.io.path.Path
 
 private val logger = KotlinLogging.logger {}
 
@@ -59,7 +59,12 @@ class AppModel(
                     machineService.capabilities(it),
                 )
             },
-            { AppPaths.localCacheDir.resolve("hop").resolve(it).toString() },
+            {
+                AppPaths.localCacheDir
+                    .resolve("hop")
+                    .resolve(it)
+                    .toString()
+            },
         )
     private val streamServer = StreamServer(registry)
     val player = Player(registry, transfer, streamServer::url)
@@ -85,8 +90,9 @@ class AppModel(
             onJobFinished = { reviewActions.onFinished(it) },
             connect = { m ->
                 val s = machineService.status.value[m.id]
-                if (s !is MachineStatus.Online && s != MachineStatus.Connecting)
+                if (s !is MachineStatus.Online && s != MachineStatus.Connecting) {
                     machineService.connect(m)
+                }
             },
             notOnlineReason = { m ->
                 when (machineService.status.value[m.id]) {
@@ -136,9 +142,11 @@ class AppModel(
         val video = probe.mainVideo
         val duration = probe.format.durationSec
         val pixels =
-            if (video != null && duration != null)
+            if (video != null && duration != null) {
                 video.width!!.toDouble() * video.height!! * duration
-            else null
+            } else {
+                null
+            }
         return Work(pixels, job.inputSize)
     }
 
@@ -151,7 +159,11 @@ class AppModel(
         return DiskFree.freeBytes(
             registry.runner(m),
             registry.commands(m),
-            caps.resolve(settings.settings.value.machineSettings(m).tempDir),
+            caps.resolve(
+                settings.settings.value
+                    .machineSettings(m)
+                    .tempDir,
+            ),
         )
     }
 
@@ -166,11 +178,18 @@ class AppModel(
             .toSet()
 
     /** Which of [paths] exist on [machine]; the paths are passed as argv only. */
-    suspend fun existingPaths(machine: Machine, paths: List<String>): Set<String> {
+    suspend fun existingPaths(
+        machine: Machine,
+        paths: List<String>,
+    ): Set<String> {
         if (paths.isEmpty()) return emptySet()
         val r = registry.runner(machine).run(registry.commands(machine).existingPaths(paths))
         check(r.ok) { r.stderr.trim().ifEmpty { "existence check exited with ${r.exitCode}" } }
-        val found = r.stdout.split('\u0000').filter { it.isNotEmpty() }.toSet()
+        val found =
+            r.stdout
+                .split('\u0000')
+                .filter { it.isNotEmpty() }
+                .toSet()
         logger.debug {
             "existence check on ${machine.id}: ${found.size} of ${paths.size} exist" +
                 found.joinToString("") { "\n  exists: $it" } +
@@ -186,12 +205,15 @@ class AppModel(
         browsers.computeIfAbsent(machine.id) {
             val initialDir =
                 when (machine) {
-                    Machine.Local -> System.getProperty("user.home")
-                    is Machine.Remote ->
+                    Machine.Local -> {
+                        System.getProperty("user.home")
+                    }
+
+                    is Machine.Remote -> {
                         checkNotNull(machineService.capabilities(machine)) {
-                                "${machine.id} is not online"
-                            }
-                            .home
+                            "${machine.id} is not online"
+                        }.home
+                    }
                 }
             BrowserState(
                 machine,
@@ -200,20 +222,28 @@ class AppModel(
                 initialDir,
                 windows = machineService.capabilities(machine)?.os == RemoteOs.Windows,
             ) {
-                settings.settings.value.videoExtensions.map { it.lowercase() }.toSet()
+                settings.settings.value.videoExtensions
+                    .map { it.lowercase() }
+                    .toSet()
             }
         }
 
     fun lister(machine: Machine): FileLister =
         when (machine) {
-            Machine.Local -> LocalFileLister()
+            Machine.Local -> {
+                LocalFileLister()
+            }
+
             is Machine.Remote -> {
                 val caps =
                     checkNotNull(machineService.capabilities(machine)) {
                         "${machine.id} is not online"
                     }
-                if (caps.os == RemoteOs.Windows) WindowsFileLister(registry.runner(machine))
-                else RemoteFileLister(registry.runner(machine), caps.gnuFind)
+                if (caps.os == RemoteOs.Windows) {
+                    WindowsFileLister(registry.runner(machine))
+                } else {
+                    RemoteFileLister(registry.runner(machine), caps.gnuFind)
+                }
             }
         }
 }

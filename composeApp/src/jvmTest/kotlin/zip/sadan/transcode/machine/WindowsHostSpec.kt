@@ -4,13 +4,14 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
-import java.nio.file.Files
-import java.util.UUID
 import kotlinx.coroutines.flow.first
 import zip.sadan.transcode.fs.WindowsFileLister
 import zip.sadan.transcode.job.Transfer
 import zip.sadan.transcode.store.MachineSettings
 import zip.sadan.transcode.store.SettingsStore
+import java.nio.file.Files
+import java.util.UUID
+import kotlin.time.Duration.Companion.milliseconds
 
 private val windowsHost: String? = System.getenv("TRANSCODE_SSH_WINDOWS_TEST_HOST")
 
@@ -33,7 +34,7 @@ class WindowsHostSpec :
                 }
             registry.setOs(host, caps.os)
             val root = caps.resolve(".cache/transcode-hosttest-${UUID.randomUUID()}")
-            val odd = "$root/it's a \$x `y` [1] ünï"
+            val odd = $$"$$root/it's a $x `y` [1] ünï"
 
             afterSpec {
                 runner.run(w.removeTree(root))
@@ -54,7 +55,7 @@ class WindowsHostSpec :
                 val st =
                     kotlinx.coroutines
                         .runBlocking {
-                            kotlinx.coroutines.withTimeout(60_000) {
+                            kotlinx.coroutines.withTimeout(60_000.milliseconds) {
                                 svc.status.first {
                                     it[host.id] is MachineStatus.Online ||
                                         it[host.id] is MachineStatus.Offline

@@ -5,10 +5,6 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotBeEmpty
-import java.nio.file.Files
-import java.nio.file.Path
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -16,6 +12,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import zip.sadan.transcode.machine.CommandRunner.Companion.run
 import zip.sadan.transcode.machine.CommandRunner.Companion.start
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 private val sshHost: String? = System.getenv("TRANSCODE_SSH_TEST_HOST")
 private val windowsHost: String? = System.getenv("TRANSCODE_SSH_WINDOWS_TEST_HOST")
@@ -39,7 +40,7 @@ class RunnerSpec :
                     "%s|",
                     "a b",
                     "it's",
-                    "\$HOME",
+                    $$"$HOME",
                     "",
                     "x=1",
                     "~",
@@ -55,7 +56,7 @@ class RunnerSpec :
         test("run writes stdin as one line, then closes it") {
             val r =
                 LocalRunner()
-                    .run(Cmd(listOf("sh", "-c", "read l; printf '<%s>' \"\$l\"; cat"), "hi"))
+                    .run(Cmd(listOf("sh", "-c", $$"read l; printf '<%s>' \"$l\"; cat"), "hi"))
             r.stdout shouldBe "<hi>"
             r.exitCode shouldBe 0
         }
@@ -67,12 +68,12 @@ class RunnerSpec :
                     LocalRunner()
                         .start(
                             Cmd(
-                                listOf("sh", "-c", "read l; echo \"got:\$l\"; cat; echo eof"),
+                                listOf("sh", "-c", $$"read l; echo \"got:$l\"; cat; echo eof"),
                                 "hi",
                             ),
                         )
                 val job = launch(Dispatchers.Default) { p.await({ out += it }, {}) }
-                delay(500)
+                delay(500.milliseconds)
                 p.process.isAlive shouldBe true
                 p.closeStdin()
                 job.join()
@@ -127,10 +128,10 @@ class RunnerSpec :
             runBlocking {
                 val p = LocalRunner().start(listOf("sleep", "30"))
                 val job = launch(Dispatchers.Default) { p.await({}, {}) }
-                delay(300)
+                delay(300.milliseconds)
                 job.cancelAndJoin()
                 val start = TimeSource.Monotonic.markNow()
-                while (p.process.isAlive && start.elapsedNow() < 2.seconds) delay(20)
+                while (p.process.isAlive && start.elapsedNow() < 2.seconds) delay(20.milliseconds)
                 p.process.isAlive shouldBe false
             }
         }
@@ -141,14 +142,18 @@ class RunnerSpec :
         ) {
             runBlocking {
                 val p = LocalRunner().start(listOf("sh", "-c", "sleep 30 & wait"))
-                delay(300)
+                delay(300.milliseconds)
                 val children = p.process.descendants().toList()
                 children.isEmpty() shouldBe false
                 val job = launch(Dispatchers.Default) { p.await({}, {}) }
-                delay(300)
+                delay(300.milliseconds)
                 job.cancelAndJoin()
                 val start = TimeSource.Monotonic.markNow()
-                while (children.any { it.isAlive } && start.elapsedNow() < 2.seconds) delay(20)
+                while (children.any { it.isAlive } && start.elapsedNow() < 2.seconds) {
+                    delay(
+                        20.milliseconds,
+                    )
+                }
                 children.none { it.isAlive } shouldBe true
             }
         }
@@ -164,7 +169,7 @@ class RunnerSpec :
             enabledIf = { windowsHost != null },
         ) {
             val dir = Files.createTempDirectory("transcode-ctl")
-            val hostile = "it's \$x `y` \"q\" % ^ & | < > ünï"
+            val hostile = $$"it's $x `y` \"q\" % ^ & | < > ünï"
             val r =
                 SshRunner(windowsHost!!, dir)
                     .run(
@@ -176,7 +181,7 @@ class RunnerSpec :
 
         test("ssh round-trips hostile quoting").config(enabledIf = { sshHost != null }) {
             val dir = Files.createTempDirectory("transcode-ctl")
-            val r = SshRunner(sshHost!!, dir).run(listOf("printf", "%s", "it's \$x"))
-            r.stdout shouldBe "it's \$x"
+            val r = SshRunner(sshHost!!, dir).run(listOf("printf", "%s", $$"it's $x"))
+            r.stdout shouldBe $$"it's $x"
         }
     })

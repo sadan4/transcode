@@ -2,21 +2,21 @@ package zip.sadan.transcode.fs
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
-import io.kotest.matchers.longs.shouldBeBetween
+import io.kotest.matchers.comparables.shouldBeBetween
 import io.kotest.matchers.shouldBe
-import java.nio.file.Files
-import java.nio.file.Path
-import kotlin.io.path.writeText
 import zip.sadan.transcode.machine.Cmd
 import zip.sadan.transcode.machine.CommandResult
 import zip.sadan.transcode.machine.CommandRunner
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.Pwsh
 import zip.sadan.transcode.machine.RunningProcess
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.writeText
 
 private fun tree(): Path {
     val root = Files.createTempDirectory("winlister")
-    root.resolve("it's a \$test `x` [1].mkv").writeText("12345")
+    root.resolve($$"it's a $test `x` [1].mkv").writeText("12345")
     Files.createDirectories(root.resolve("sub/deeper"))
     root.resolve("sub/b.MP4").writeText("abc")
     root.resolve("sub/deeper/c.mkv").writeText("abcdefg")
@@ -32,11 +32,9 @@ class WindowsFileListerSpec :
                 object : CommandRunner {
                     override val machine: Machine = Machine.Remote("w")
 
-                    override suspend fun run(cmd: Cmd) =
-                        CommandResult(0, "d\t0\t0\tD:\u0000d\t0\t0\tC:\u0000", "")
+                    override suspend fun run(cmd: Cmd) = CommandResult(0, "d\t0\t0\tD:\u0000d\t0\t0\tC:\u0000", "")
 
-                    override fun start(cmd: Cmd): RunningProcess =
-                        throw UnsupportedOperationException()
+                    override fun start(cmd: Cmd): RunningProcess = throw UnsupportedOperationException()
                 }
             WindowsFileLister(runner).list("/") shouldBe
                 listOf(FileEntry("C:", "C:/", true, 0, 0), FileEntry("D:", "D:/", true, 0, 0))
@@ -52,9 +50,10 @@ class WindowsFileListerSpec :
                 val want = local.list(root)
                 got.map { Triple(it.name, it.path, it.isDir) } shouldBe
                     want.map { Triple(it.name, it.path, it.isDir) }
-                got.zip(want)
+                got
+                    .zip(want)
                     .filter { !it.first.isDir }
-                    .forEach { (g, w) ->
+                    .forEach { [g, w] ->
                         g.size shouldBe w.size
                         g.mtimeMs.shouldBeBetween(w.mtimeMs - 1000, w.mtimeMs + 1000)
                     }
@@ -62,6 +61,7 @@ class WindowsFileListerSpec :
 
             test("listRecursive matches the local lister") {
                 val root = tree().toString()
+
                 fun List<FileEntry>.key() = map { listOf(it.name, it.path, it.isDir, it.size) }
                 remote.listRecursive(root, setOf("mkv", "mp4")).key() shouldBe
                     local.listRecursive(root, setOf("mkv", "mp4")).key()
@@ -81,7 +81,7 @@ class WindowsFileListerSpec :
                     .listRecursive(root.toString(), setOf("mkv", "mp4"))
                     .map { it.name }
                     .sorted() shouldBe
-                    listOf("b.MP4", "c.mkv", "it's a \$test `x` [1].mkv").sorted()
+                    listOf("b.MP4", "c.mkv", $$"it's a $test `x` [1].mkv").sorted()
             }
 
             test("a missing dir throws IOException") {

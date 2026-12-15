@@ -1,26 +1,29 @@
 package zip.sadan.transcode.store
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import kotlin.io.path.exists
-import kotlin.io.path.readText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import zip.sadan.transcode.job.Job
 import zip.sadan.transcode.job.JobState
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import kotlin.io.path.exists
+import kotlin.io.path.readText
 
 private val logger = KotlinLogging.logger {}
 
-class JobStore(private val file: Path) {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-        prettyPrint = true
-    }
+class JobStore(
+    private val file: Path,
+) {
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+            prettyPrint = true
+        }
     private val serializer = ListSerializer(Job.serializer())
     private val state = MutableStateFlow(load())
 
@@ -30,16 +33,23 @@ class JobStore(private val file: Path) {
     fun get(id: String): Job? = state.value.firstOrNull { it.id == id }
 
     @Synchronized
-    fun upsert(job: Job) = mutate { list ->
-        if (list.any { it.id == job.id }) list.map { if (it.id == job.id) job else it }
-        else list + job
-    }
+    fun upsert(job: Job) =
+        mutate { list ->
+            if (list.any { it.id == job.id }) {
+                list.map { if (it.id == job.id) job else it }
+            } else {
+                list + job
+            }
+        }
 
     @Synchronized fun remove(id: String) = mutate { list -> list.filterNot { it.id == id } }
 
     /** Moves a job by [delta] positions, clamped to the list bounds. */
     @Synchronized
-    fun move(id: String, delta: Int) = mutate { list ->
+    fun move(
+        id: String,
+        delta: Int,
+    ) = mutate { list ->
         val from = list.indexOfFirst { it.id == id }
         if (from < 0) return@mutate list
         val to = (from + delta).coerceIn(0, list.lastIndex)
@@ -75,16 +85,28 @@ class JobStore(private val file: Path) {
      */
     private fun recover(job: Job): Job =
         when (job.state) {
-            JobState.StagingIn -> job.copy(state = JobState.Interrupted)
+            JobState.StagingIn -> {
+                job.copy(state = JobState.Interrupted)
+            }
+
             // Never started: queued again, the disk check runs anew.
-            JobState.BlockedLowDisk -> job.copy(state = JobState.Queued)
-            JobState.StagingOut ->
+            JobState.BlockedLowDisk -> {
+                job.copy(state = JobState.Queued)
+            }
+
+            JobState.StagingOut -> {
                 job.copy(
                     state = if (job.encodePid == null) JobState.Interrupted else JobState.Encoded,
                 )
-            JobState.Encoding ->
+            }
+
+            JobState.Encoding -> {
                 if (job.encodePid == null) job.copy(state = JobState.Interrupted) else job
-            else -> job
+            }
+
+            else -> {
+                job
+            }
         }
 
     private fun write(jobs: List<Job>) {

@@ -23,7 +23,8 @@ internal object BulkAccept {
         chosen: List<Job>,
         reports: Map<String, Result<VerifyReport>>,
         includeAnyway: Set<String>,
-    ): List<Job> = chosen.filter { job ->
-        reports[job.id]?.let { problems(it).isEmpty() || job.id in includeAnyway } == true
-    }
+    ): List<Job> =
+        chosen.filter { job ->
+            reports[job.id]?.let { problems(it).isEmpty() || job.id in includeAnyway } == true
+        }
 }

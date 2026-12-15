@@ -4,8 +4,6 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
-import java.io.IOException
-import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import zip.sadan.transcode.Preset
 import zip.sadan.transcode.job.Job
@@ -13,6 +11,8 @@ import zip.sadan.transcode.job.Transfer
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
+import java.io.IOException
+import java.nio.file.Files
 
 class PlayerSpec :
     FunSpec({
@@ -38,9 +38,16 @@ class PlayerSpec :
             }
             val copy = argvs.single()[1]
             copy.endsWith("/review/$jobId/${src.fileName}") shouldBe true
-            Files.readString(java.nio.file.Path.of(copy)) shouldBe "data"
+            Files.readString(
+                java.nio.file.Path
+                    .of(copy),
+            ) shouldBe "data"
             player.clearCache(jobId)
-            Files.exists(java.nio.file.Path.of(copy).parent) shouldBe false
+            Files.exists(
+                java.nio.file.Path
+                    .of(copy)
+                    .parent,
+            ) shouldBe false
             Files.delete(src)
         }
         test("remote play launches the stream url") {

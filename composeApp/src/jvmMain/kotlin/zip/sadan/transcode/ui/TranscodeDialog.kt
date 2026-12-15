@@ -41,6 +41,7 @@ import zip.sadan.transcode.machine.MachineStatus
 import zip.sadan.transcode.preset.Note
 import zip.sadan.transcode.probe.ProbeResult
 import zip.sadan.transcode.store.Settings
+import kotlin.time.Duration.Companion.milliseconds
 
 private val logger = KotlinLogging.logger {}
 
@@ -48,7 +49,11 @@ private val logger = KotlinLogging.logger {}
 private const val PROBE_SAMPLE = 8
 
 @Composable
-fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit) {
+fun TranscodeDialog(
+    model: AppModel,
+    form: TranscodeForm,
+    onDismiss: () -> Unit,
+) {
     val machines by model.machineService.machines.collectAsState()
     val statuses by model.machineService.status.collectAsState()
     val settings by model.settings.settings.collectAsState()
@@ -61,7 +66,7 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
     LaunchedEffect(outputs) {
         existing = null
         checkError = null
-        delay(250)
+        delay(250.milliseconds)
         try {
             existing = model.existingPaths(form.source, outputs)
         } catch (e: CancellationException) {
@@ -102,8 +107,9 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
     LaunchedEffect(form) {
         // A remote default worker is only connected on demand; start it so it can become eligible.
         form.preferredWorker?.let { m ->
-            if (statuses[m.id].let { it == null || it is MachineStatus.Offline })
+            if (statuses[m.id].let { it == null || it is MachineStatus.Offline }) {
                 model.machineService.connect(m)
+            }
         }
     }
     val eligibility = { m: Machine ->
@@ -115,8 +121,9 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
         // become) selected.
         if (form.auto || form.preferAuto) {
             pool.forEach { m ->
-                if (statuses[m.id].let { it == null || it is MachineStatus.Offline })
+                if (statuses[m.id].let { it == null || it is MachineStatus.Offline }) {
                     model.machineService.connect(m)
+                }
             }
         }
     }
@@ -162,8 +169,9 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
                         form.preset = it
                     }
                 }
-                if (workerReason != null)
+                if (workerReason != null) {
                     Text("$workerLabel: $workerReason", color = MaterialTheme.colorScheme.error)
+                }
                 if (form.auto && workerReason == null) {
                     Text(
                         "Each job goes to the machine expected to finish it first, from measured encode and copy speeds.",
@@ -180,10 +188,13 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
                     Text("Force .mkv")
                 }
                 when {
-                    checkError != null ->
+                    checkError != null -> {
                         Text(checkError!!, color = MaterialTheme.colorScheme.error)
-                    existing == null ->
+                    }
+
+                    existing == null -> {
                         Text("Checking existing files…", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 LazyColumn(Modifier.heightIn(max = 280.dp).fillMaxWidth()) {
                     items(plan, key = { it.input }) { p ->
@@ -192,16 +203,20 @@ fun TranscodeDialog(model: AppModel, form: TranscodeForm, onDismiss: () -> Unit)
                             Text(
                                 "${p.input.substringAfterLast('/')}  →  ${p.target.substringAfterLast('/')}",
                                 color =
-                                    if (bad) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.onSurface,
+                                    if (bad) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
                                 style = MaterialTheme.typography.bodySmall,
                             )
-                            if (bad)
+                            if (bad) {
                                 Text(
                                     "  ${p.conflict}",
                                     color = MaterialTheme.colorScheme.error,
                                     style = MaterialTheme.typography.labelSmall,
                                 )
+                            }
                         }
                     }
                 }
@@ -232,11 +247,21 @@ private fun Expectations(
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val basis =
             when {
-                probing -> "reading files ($probed of ${minOf(total, PROBE_SAMPLE)})…"
-                probed == 0 -> "no file could be read"
-                probed == total ->
+                probing -> {
+                    "reading files ($probed of ${minOf(total, PROBE_SAMPLE)})…"
+                }
+
+                probed == 0 -> {
+                    "no file could be read"
+                }
+
+                probed == total -> {
                     "based on ${if (total == 1) "the selected file" else "all $total files"}"
-                else -> "based on $probed of $total files"
+                }
+
+                else -> {
+                    "based on $probed of $total files"
+                }
             }
         Text("What to expect: $basis", style = MaterialTheme.typography.labelLarge)
         if (!probing && notes.isEmpty() && probed > 0) {

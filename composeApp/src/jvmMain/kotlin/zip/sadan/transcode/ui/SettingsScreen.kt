@@ -5,7 +5,7 @@ import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,9 +61,13 @@ import zip.sadan.transcode.store.MachineSettings
 import zip.sadan.transcode.store.OsOverride
 
 @Composable
-fun SettingsScreen(model: AppModel, onClose: () -> Unit) {
+fun SettingsScreen(
+    model: AppModel,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val focus = LocalFocusManager.current
-    Column(Modifier.fillMaxSize()) {
+    Column(modifier.fillMaxSize()) {
         Row(
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -81,7 +85,11 @@ fun SettingsScreen(model: AppModel, onClose: () -> Unit) {
         }
         HorizontalDivider()
         Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             MachinesSection(model)
@@ -98,13 +106,14 @@ fun SettingsScreen(model: AppModel, onClose: () -> Unit) {
 internal fun CommitField(
     value: String,
     label: String,
+    onCommit: (String) -> Unit,
     modifier: Modifier = Modifier,
     error: (String) -> String? = { null },
-    onCommit: (String) -> Unit,
 ) {
     var text by remember(value) { mutableStateOf(value) }
     var focused by remember { mutableStateOf(false) }
     val message = error(text)
+
     fun commit() {
         val t = text.trim()
         if (t != value && message == null) onCommit(t)
@@ -123,15 +132,16 @@ internal fun CommitField(
                 .onFocusChanged {
                     if (focused && !it.isFocused) commit()
                     focused = it.isFocused
-                }
-                .onPreviewKeyEvent {
+                }.onPreviewKeyEvent {
                     if (
                         it.type == KeyEventType.KeyDown &&
-                            (it.key == Key.Enter || it.key == Key.NumPadEnter)
+                        (it.key == Key.Enter || it.key == Key.NumPadEnter)
                     ) {
                         commit()
                         true
-                    } else false
+                    } else {
+                        false
+                    }
                 },
     )
 }
@@ -140,7 +150,7 @@ internal fun CommitField(
 private fun SectionTitle(text: String) = Text(text, style = MaterialTheme.typography.titleMedium)
 
 @Composable
-private fun MachinesSection(model: AppModel) {
+private fun ColumnScope.MachinesSection(model: AppModel) {
     val focus = LocalFocusManager.current
     val machines by model.machineService.allMachines.collectAsState()
     val settings by model.settings.settings.collectAsState()
@@ -155,15 +165,21 @@ private fun MachinesSection(model: AppModel) {
             // Set by "Remove": the fields' blur/dispose commits must not re-add settings for (or
             // connect) the host.
             val removed = remember { mutableStateOf(false) }
-            fun edit(recheck: Boolean = false, transform: (MachineSettings) -> MachineSettings) {
+
+            fun edit(
+                recheck: Boolean = false,
+                transform: (MachineSettings) -> MachineSettings,
+            ) {
                 if (removed.value) return
                 model.settings.update { s ->
                     val next = transform(s.machineSettings(m))
                     s.copy(
                         machines =
-                            if (s.machines.any { it.machine == m })
+                            if (s.machines.any { it.machine == m }) {
                                 s.machines.map { if (it.machine == m) next else it }
-                            else s.machines + next,
+                            } else {
+                                s.machines + next
+                            },
                     )
                 }
                 if (recheck) model.machineService.connect(m)
@@ -292,7 +308,7 @@ private fun MachinesSection(model: AppModel) {
                         )
                         if (
                             perf.encode.any { it.machine == m.id } ||
-                                perf.links.any { it.from == m.id || it.to == m.id }
+                            perf.links.any { it.from == m.id || it.to == m.id }
                         ) {
                             TextButton(onClick = { model.perfStats.reset(m) }) {
                                 Text("Forget speeds")
@@ -312,12 +328,13 @@ private fun MachinesSection(model: AppModel) {
                                     OsOverride.Windows to "Windows",
                                 )
                             SingleChoiceSegmentedButtonRow(Modifier.width(420.dp)) {
-                                choices.forEachIndexed { i, (os, label) ->
+                                choices.forEachIndexed { i, [os, label] ->
                                     SegmentedButton(
                                         selected = ms.os == os,
                                         onClick = {
-                                            if (ms.os != os)
+                                            if (ms.os != os) {
                                                 edit(recheck = true) { it.copy(os = os) }
+                                            }
                                         },
                                         shape = SegmentedButtonDefaults.itemShape(i, choices.size),
                                     ) {
@@ -331,27 +348,30 @@ private fun MachinesSection(model: AppModel) {
                         CommitField(
                             ms.tempDir,
                             "Temp dir",
-                            Modifier.weight(1f),
+                            modifier = Modifier.weight(1f),
                             error = { if (it.isBlank()) "required" else null },
-                        ) { v ->
-                            edit { it.copy(tempDir = v) }
-                        }
+                            onCommit = { v ->
+                                edit { it.copy(tempDir = v) }
+                            },
+                        )
                         CommitField(
                             ms.ffmpeg,
                             "ffmpeg",
-                            Modifier.weight(1f),
+                            modifier = Modifier.weight(1f),
                             error = { if (it.isBlank()) "required" else null },
-                        ) { v ->
-                            edit(recheck = true) { it.copy(ffmpeg = v) }
-                        }
+                            onCommit = { v ->
+                                edit(recheck = true) { it.copy(ffmpeg = v) }
+                            },
+                        )
                         CommitField(
                             ms.ffprobe,
                             "ffprobe",
-                            Modifier.weight(1f),
+                            modifier = Modifier.weight(1f),
                             error = { if (it.isBlank()) "required" else null },
-                        ) { v ->
-                            edit(recheck = true) { it.copy(ffprobe = v) }
-                        }
+                            onCommit = { v ->
+                                edit(recheck = true) { it.copy(ffprobe = v) }
+                            },
+                        )
                     }
                     CapabilityRow(m, statuses[m.id]) { model.machineService.connect(m) }
                 }
@@ -398,7 +418,7 @@ private fun MachinesSection(model: AppModel) {
                 machines.map { false to it },
             workerText,
             { it.second?.let(disabled) },
-        ) { (auto, m) ->
+        ) { [auto, m] ->
             model.settings.update { it.copy(defaultAuto = auto, defaultWorker = m) }
         }
         Picker(
@@ -408,21 +428,21 @@ private fun MachinesSection(model: AppModel) {
             { it.label() },
             disabled,
         ) { m ->
-            model.settings.update { it.copy(startupMachine = m.takeIf { it != Machine.Local }) }
+            model.settings.update { settings ->
+                settings.copy(startupMachine = m.takeIf { it != Machine.Local })
+            }
         }
     }
 }
 
 /**
- * Chips wrap onto more lines rather than pushing Re-check off the card. Tools with a fallback show
- * as optional; the plain shell tools collapse into one chip while all are present.
- */
-@OptIn(ExperimentalLayoutApi::class)
-/**
  * What Auto has measured for [m]: encode speed per preset as realtime at 1080p, and copy rates to
  * and from it.
  */
-private fun learnedText(m: Machine, perf: PerfData): String {
+private fun learnedText(
+    m: Machine,
+    perf: PerfData,
+): String {
     val encodes =
         perf.encode
             .filter { it.machine == m.id }
@@ -431,7 +451,9 @@ private fun learnedText(m: Machine, perf: PerfData): String {
                     "${e.preset} %.1f× at 1080p".format(it / Estimator.DEFAULT_PIXEL_RATE)
                 }
             }
+
     fun mbps(b: Double) = "%.0f MB/s".format(b / 1_000_000)
+
     fun name(id: String) = if (id == Machine.Local.id) "local" else id.removePrefix("ssh:")
     val links =
         perf.links.filter { it.from == m.id }.map { "→ ${name(it.to)} ${mbps(it.bytesPerSec)}" } +
@@ -441,7 +463,11 @@ private fun learnedText(m: Machine, perf: PerfData): String {
 }
 
 @Composable
-private fun CapabilityRow(machine: Machine, status: MachineStatus?, onRecheck: () -> Unit) {
+private fun CapabilityRow(
+    machine: Machine,
+    status: MachineStatus?,
+    onRecheck: () -> Unit,
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -466,6 +492,7 @@ private fun CapabilityRow(machine: Machine, status: MachineStatus?, onRecheck: (
                         )
                     }
                 }
+
                 is MachineStatus.Online -> {
                     val c = status.caps
                     val named = Capabilities.LOCAL_TOOLS + Capabilities.OPTIONAL_TOOLS
@@ -496,7 +523,8 @@ private fun CapabilityRow(machine: Machine, status: MachineStatus?, onRecheck: (
                                 tip = findTip.takeUnless { c.gnuFind },
                             )
                         }
-                        Capabilities.LOCAL_TOOLS.filter { it in c.tools }
+                        Capabilities.LOCAL_TOOLS
+                            .filter { it in c.tools }
                             .forEach { Chip(it, c.tools.getValue(it)) }
                         c.tools["setsid"]?.let { ok ->
                             Chip(
@@ -512,20 +540,30 @@ private fun CapabilityRow(machine: Machine, status: MachineStatus?, onRecheck: (
                             optional = true,
                             tip = "CPU count unknown".takeIf { c.cpus == null },
                         )
-                        if (missingShell.isEmpty())
+                        if (missingShell.isEmpty()) {
                             Chip("shell tools", true, tip = shell.sorted().joinToString(", "))
-                        else missingShell.forEach { Chip(it, false) }
+                        } else {
+                            missingShell.forEach { Chip(it, false) }
+                        }
                     }
                 }
-                MachineStatus.Connecting -> Text("Checking…")
-                is MachineStatus.Offline ->
+
+                MachineStatus.Connecting -> {
+                    Text("Checking…")
+                }
+
+                is MachineStatus.Offline -> {
                     Text(
                         status.error,
                         color = MaterialTheme.colorScheme.error,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                else -> Text("Not checked")
+                }
+
+                else -> {
+                    Text("Not checked")
+                }
             }
         }
         OutlinedButton(onClick = onRecheck, enabled = status != MachineStatus.Connecting) {
@@ -540,7 +578,12 @@ private fun CapabilityRow(machine: Machine, status: MachineStatus?, onRecheck: (
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun Chip(label: String, ok: Boolean, optional: Boolean = false, tip: String? = null) {
+internal fun Chip(
+    label: String,
+    ok: Boolean,
+    optional: Boolean = false,
+    tip: String? = null,
+) {
     val chip =
         @Composable {
             Surface(
@@ -553,15 +596,22 @@ internal fun Chip(label: String, ok: Boolean, optional: Boolean = false, tip: St
                     },
             ) {
                 Text(
-                    "$label ${if (ok) "✓" else if (optional) "–" else "✗"}",
+                    "$label ${if (ok) {
+                        "✓"
+                    } else if (optional) {
+                        "–"
+                    } else {
+                        "✗"
+                    }}",
                     Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                 )
             }
         }
-    if (tip == null) chip()
-    else
+    if (tip == null) {
+        chip()
+    } else {
         TooltipArea(
             tooltip = {
                 Surface(shape = MaterialTheme.shapes.small, tonalElevation = 4.dp) {
@@ -571,6 +621,7 @@ internal fun Chip(label: String, ok: Boolean, optional: Boolean = false, tip: St
         ) {
             chip()
         }
+    }
 }
 
 @Composable
@@ -580,11 +631,12 @@ private fun PresetsSection(model: AppModel) {
     val machines by model.machineService.allMachines.collectAsState()
     val statuses by model.machineService.status.collectAsState()
     val presets = settings.presets
-    val encoders = machines.mapNotNull { m ->
-        val caps =
-            (statuses[m.id] as? MachineStatus.Online)?.caps ?: model.machineService.capabilities(m)
-        caps?.let { m.label() to it.encoders }
-    }
+    val encoders =
+        machines.mapNotNull { m ->
+            val caps =
+                (statuses[m.id] as? MachineStatus.Online)?.caps ?: model.machineService.capabilities(m)
+            caps?.let { m.label() to it.encoders }
+        }
 
     // Indices of expanded cards, shifted along when presets are inserted or removed. A lone preset
     // starts open.
@@ -648,7 +700,7 @@ private fun PresetsSection(model: AppModel) {
 }
 
 @Composable
-private fun GeneralSection(model: AppModel) {
+private fun ColumnScope.GeneralSection(model: AppModel) {
     val settings by model.settings.settings.collectAsState()
     SectionTitle("General")
     CommitField(
@@ -658,9 +710,10 @@ private fun GeneralSection(model: AppModel) {
         error = {
             if (PresetForm.parseExtensions(it).isEmpty()) "at least one extension" else null
         },
-    ) { v ->
-        model.settings.update { it.copy(videoExtensions = PresetForm.parseExtensions(v)) }
-    }
+        onCommit = { v ->
+            model.settings.update { it.copy(videoExtensions = PresetForm.parseExtensions(v)) }
+        },
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -701,9 +754,16 @@ private fun GeneralSection(model: AppModel) {
 }
 
 @Composable
-private fun QueueOrderEditor(order: List<QueueGroup>, onChange: (List<QueueGroup>) -> Unit) {
+private fun QueueOrderEditor(
+    order: List<QueueGroup>,
+    onChange: (List<QueueGroup>) -> Unit,
+) {
     val groups = QueueGroup.normalize(order)
-    fun swap(i: Int, j: Int) = onChange(groups.toMutableList().apply { add(j, removeAt(i)) })
+
+    fun swap(
+        i: Int,
+        j: Int,
+    ) = onChange(groups.toMutableList().apply { add(j, removeAt(i)) })
     Column {
         Text("Queue order")
         Text(

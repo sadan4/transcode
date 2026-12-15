@@ -22,8 +22,10 @@ object Pwsh {
             override fun start(cmd: Cmd): RunningProcess = local.start(swap(cmd))
 
             private fun swap(cmd: Cmd) =
-                if (cmd.argv.firstOrNull() == PowerShell.EXE)
+                if (cmd.argv.firstOrNull() == PowerShell.EXE) {
                     cmd.copy(argv = listOf("pwsh") + cmd.argv.drop(1))
-                else cmd
+                } else {
+                    cmd
+                }
         }
 }

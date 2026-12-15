@@ -8,10 +8,11 @@ data class ProbeResult(
 ) {
     /** The first video stream with a size, cover art aside. */
     val mainVideo: ProbeStream?
-        get() = streams.firstOrNull {
-            it.codecType == "video" &&
-                it.width != null &&
-                it.height != null &&
-                it.disposition["attached_pic"] != 1
-        }
+        get() =
+            streams.firstOrNull {
+                it.codecType == "video" &&
+                    it.width != null &&
+                    it.height != null &&
+                    it.disposition["attached_pic"] != 1
+            }
 }

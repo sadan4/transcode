@@ -31,7 +31,7 @@ class ShellQuoteSpec :
         }
         test("joinForDisplay round-trips through split") {
             val xs =
-                listOf("a b", "it's", "\$HOME", "", "\"q\"", "plain", "-vf", "back\\slash", "`x`")
+                listOf("a b", "it's", $$"$HOME", "", "\"q\"", "plain", "-vf", "back\\slash", "`x`")
             ShellQuote.split(ShellQuote.joinForDisplay(xs)) shouldBe xs
         }
         test("split on whitespace") {
@@ -60,7 +60,7 @@ class ShellQuoteSpec :
             val arb =
                 Arb.choice(
                     Arb.string(0..40, Codepoint.printableAscii()),
-                    Arb.of("it's a \$test \"x\" `y`", "-rf", "ünï cødé", "line\nbreak"),
+                    Arb.of($$"it's a $test \"x\" `y`", "-rf", "ünï cødé", "line\nbreak"),
                 )
             checkAll(arb) { s ->
                 val p =

@@ -50,7 +50,9 @@ class BrowserState(
     private val dirSizesState = MutableStateFlow<Map<String, Long?>>(emptyMap())
     private var loadJob: Job? = null
     private var sizeJob = SupervisorJob(scope.coroutineContext[Job])
-    private val sizing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val sizing =
+        java.util.concurrent.ConcurrentHashMap
+            .newKeySet<String>()
     private val sizePermits = Semaphore(4)
     private val selectedFiles = java.util.concurrent.ConcurrentHashMap<String, FileEntry>()
 
@@ -62,6 +64,7 @@ class BrowserState(
     val error: StateFlow<String?> = errorState
     val selected: StateFlow<Set<String>> = selectedState
     val focused: StateFlow<FileEntry?> = focusedState
+
     /** True while a recursive selection is being collected. */
     val busy: StateFlow<Boolean> = busyState
     val showAllFlow: StateFlow<Boolean> = showAllState
@@ -80,7 +83,10 @@ class BrowserState(
         Modified,
     }
 
-    data class Sort(val key: SortKey, val descending: Boolean)
+    data class Sort(
+        val key: SortKey,
+        val descending: Boolean,
+    )
 
     /**
      * Directory that was current when the selection went from empty to non-empty; null when nothing
@@ -114,8 +120,11 @@ class BrowserState(
      */
     fun sortBy(key: SortKey) {
         sortState.update {
-            if (it.key == key) it.copy(descending = !it.descending)
-            else Sort(key, descending = key != SortKey.Name)
+            if (it.key == key) {
+                it.copy(descending = !it.descending)
+            } else {
+                Sort(key, descending = key != SortKey.Name)
+            }
         }
         applyFilter()
     }
@@ -131,8 +140,9 @@ class BrowserState(
             return
         }
         completer.clear()
-        if (dir == dirState.value)
+        if (dir == dirState.value) {
             dirSizesState.update { m -> m.filterKeys { PosixPath.parent(it) != dir } }
+        }
         sizeJob.cancel()
         sizeJob = SupervisorJob(scope.coroutineContext[Job])
         sizing.clear()
@@ -142,19 +152,20 @@ class BrowserState(
         loadingState.value = true
         errorState.value = null
         loadJob?.cancel()
-        loadJob = scope.launch {
-            try {
-                rawEntries.value = lister.list(dir)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                logger.warn(e) { "${machine.id}: cannot list $dir" }
-                rawEntries.value = emptyList()
-                errorState.value = e.message ?: e.toString()
+        loadJob =
+            scope.launch {
+                try {
+                    rawEntries.value = lister.list(dir)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.warn(e) { "${machine.id}: cannot list $dir" }
+                    rawEntries.value = emptyList()
+                    errorState.value = e.message ?: e.toString()
+                }
+                applyFilter()
+                loadingState.value = false
             }
-            applyFilter()
-            loadingState.value = false
-        }
     }
 
     fun up() = open(PosixPath.parent(dirState.value))
@@ -225,9 +236,9 @@ class BrowserState(
         val files = entriesState.value.filter { !it.isDir }
         val sel = selectedState.value
         val n = files.count { it.path in sel }
-        return when {
-            n == 0 -> ToggleableState.Off
-            n == files.size -> ToggleableState.On
+        return when (n) {
+            0 -> ToggleableState.Off
+            files.size -> ToggleableState.On
             else -> ToggleableState.Indeterminate
         }
     }
@@ -252,11 +263,13 @@ class BrowserState(
             // Only segments below dir count, so recursing into a hidden dir the user opened still
             // finds its files.
             addToSelection(
-                if (showHidden) files
-                else
+                if (showHidden) {
+                    files
+                } else {
                     files.filter { f ->
                         PosixPath.relativize(dir, f.path).split('/').none(::isHidden)
-                    },
+                    }
+                },
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -272,8 +285,7 @@ class BrowserState(
      * [input] completed to a folder on [machine]; see [FolderCompleter.complete]. Follows
      * [showHidden].
      */
-    suspend fun completion(input: String): String? =
-        completer.complete(PosixPath.normalize(input, windows), showHidden)
+    suspend fun completion(input: String): String? = completer.complete(PosixPath.normalize(input, windows), showHidden)
 
     /** Entries of the selected files (sizes included), in selection order. */
     fun selectedEntries(): List<FileEntry> = selectedState.value.mapNotNull { selectedFiles[it] }
@@ -311,13 +323,17 @@ class BrowserState(
     private fun comparator(sort: Sort): Comparator<FileEntry> {
         val byName = compareBy<FileEntry>({ it.name.lowercase() }, { it.name })
         return when (sort.key) {
-            SortKey.Name ->
+            SortKey.Name -> {
                 compareBy<FileEntry> { !it.isDir }
                     .then(if (sort.descending) byName.reversed() else byName)
-            SortKey.Modified ->
+            }
+
+            SortKey.Modified -> {
                 compareBy<FileEntry> { it.mtimeMs }
                     .let { if (sort.descending) it.reversed() else it }
                     .then(byName)
+            }
+
             SortKey.Size -> {
                 val sizes = dirSizesState.value
                 val size = { e: FileEntry -> if (e.isDir) sizes[e.path] else e.size }

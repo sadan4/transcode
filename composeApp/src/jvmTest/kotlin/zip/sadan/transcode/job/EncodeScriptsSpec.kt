@@ -5,15 +5,21 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldStartWith
 import io.kotest.matchers.types.shouldBeInstanceOf
-import java.io.File
 import zip.sadan.transcode.machine.CommandRunner.Companion.run
 import zip.sadan.transcode.machine.LocalRunner
+import java.io.File
 
 class EncodeScriptsSpec :
     FunSpec({
         val root = tempdir()
 
-        fun freshDir() = File(root, java.util.UUID.randomUUID().toString()).apply { mkdirs() }
+        fun freshDir() =
+            File(
+                root,
+                java.util.UUID
+                    .randomUUID()
+                    .toString(),
+            ).apply { mkdirs() }
 
         test("ffmpegArgv is the exact list") {
             EncodeScripts.ffmpegArgv(
@@ -47,7 +53,8 @@ class EncodeScriptsSpec :
         }
 
         test("parseStatus reads exit code and gone") {
-            EncodeScripts.parseStatus("STATUS:EXIT:3")
+            EncodeScripts
+                .parseStatus("STATUS:EXIT:3")
                 .shouldBeInstanceOf<EncodeStatus.Exited>()
                 .code shouldBe 3
             EncodeScripts.parseStatus("STATUS:GONE").shouldBeInstanceOf<EncodeStatus.Gone>()
@@ -69,7 +76,7 @@ class EncodeScriptsSpec :
 
         test("launch detaches: the launcher returns while the wrapped command keeps running") {
             val dir = freshDir()
-            val jobDir = File(dir, "it's a \$job").apply { mkdirs() }.path
+            val jobDir = File(dir, $$"it's a $job").apply { mkdirs() }.path
             val keep = File(jobDir, "keep").apply { writeText("") }.path
             val runner = LocalRunner()
             val started = System.nanoTime()
@@ -83,7 +90,11 @@ class EncodeScriptsSpec :
                         EncodeScripts.launchScript(jobDir, listOf("tail", "-f", keep)),
                     ),
                 )
-            val pid = r.stdout.trim().removePrefix("PID:").toLong()
+            val pid =
+                r.stdout
+                    .trim()
+                    .removePrefix("PID:")
+                    .toLong()
             try {
                 r.exitCode shouldBe 0
                 r.stdout.trim() shouldStartWith "PID:"
@@ -104,9 +115,12 @@ class EncodeScriptsSpec :
                 val deadline = System.currentTimeMillis() + 5_000
                 while (
                     !File(jobDir, "exit.code").exists() && System.currentTimeMillis() < deadline
-                ) Thread.sleep(50)
+                ) {
+                    Thread.sleep(50)
+                }
                 val exited = runner.run(listOf("sh", "-c", EncodeScripts.statusScript(jobDir, pid)))
-                EncodeScripts.parseStatus(exited.stdout)
+                EncodeScripts
+                    .parseStatus(exited.stdout)
                     .shouldBeInstanceOf<EncodeStatus.Exited>()
                     .code shouldBe 143
                 runner
@@ -139,8 +153,7 @@ class EncodeScriptsSpec :
                                 "-c",
                                 EncodeScripts.signalScript(dir.path, stranger.pid(), sig),
                             ),
-                        )
-                        .exitCode shouldBe 1
+                        ).exitCode shouldBe 1
                 }
                 stranger.isAlive shouldBe true
             } finally {

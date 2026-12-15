@@ -26,5 +26,4 @@ fun formatDuration(sec: Double): String {
 private val mtimeFormat =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
 
-fun formatMtime(ms: Long): String =
-    if (ms <= 0) "" else mtimeFormat.format(Instant.ofEpochMilli(ms))
+fun formatMtime(ms: Long): String = if (ms <= 0) "" else mtimeFormat.format(Instant.ofEpochMilli(ms))

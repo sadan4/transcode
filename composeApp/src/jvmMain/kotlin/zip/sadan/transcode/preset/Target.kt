@@ -38,8 +38,8 @@ data class Target(
                 )
             }
             val args = preset.args
-            fun last(flags: Set<String>): String? =
-                args.zipWithNext().lastOrNull { it.first in flags }?.second
+
+            fun last(flags: Set<String>): String? = args.zipWithNext().lastOrNull { it.first in flags }?.second
             val pixFmt = last(setOf("-pix_fmt"))
             return Target(
                 video = last(VIDEO_FLAGS)?.let(VideoCodec::ofEncoder),

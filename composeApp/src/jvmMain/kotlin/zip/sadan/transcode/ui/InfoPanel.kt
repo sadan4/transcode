@@ -2,7 +2,7 @@ package zip.sadan.transcode.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,28 +38,41 @@ import zip.sadan.transcode.probe.ProbeStream
 sealed interface ProbeState {
     data object Idle : ProbeState
 
-    data class Loading(val name: String) : ProbeState
+    data class Loading(
+        val name: String,
+    ) : ProbeState
 
-    data class Failed(val name: String, val message: String) : ProbeState
+    data class Failed(
+        val name: String,
+        val message: String,
+    ) : ProbeState
 
-    data class Loaded(val result: ProbeResult) : ProbeState
+    data class Loaded(
+        val result: ProbeResult,
+    ) : ProbeState
 }
 
 @Composable
-fun InfoPanel(state: ProbeState, modifier: Modifier = Modifier) {
+fun InfoPanel(
+    state: ProbeState,
+    modifier: Modifier = Modifier,
+) {
     // Lives here, not in Loaded, so the chosen view survives moving between files.
     var raw by remember { mutableStateOf(false) }
     Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when (state) {
-            ProbeState.Idle ->
+            ProbeState.Idle -> {
                 Placeholder(
                     "No file selected",
                     "Click a video file to see its container, streams and languages.",
                 )
+            }
+
             is ProbeState.Loading -> {
                 Header(state.name, "Running ffprobe…")
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
+
             is ProbeState.Failed -> {
                 Header(state.name, null)
                 Text(
@@ -75,13 +88,19 @@ fun InfoPanel(state: ProbeState, modifier: Modifier = Modifier) {
                     )
                 }
             }
-            is ProbeState.Loaded -> Loaded(state.result, raw, { raw = it }, Modifier.weight(1f))
+
+            is ProbeState.Loaded -> {
+                Loaded(state.result, raw, { raw = it }, Modifier.weight(1f))
+            }
         }
     }
 }
 
 @Composable
-private fun Placeholder(title: String, body: String) {
+private fun ColumnScope.Placeholder(
+    title: String,
+    body: String,
+) {
     Text(title, style = MaterialTheme.typography.titleMedium)
     Text(
         body,
@@ -91,7 +110,10 @@ private fun Placeholder(title: String, body: String) {
 }
 
 @Composable
-private fun Header(name: String, subtitle: String?) {
+private fun Header(
+    name: String,
+    subtitle: String?,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             name,
@@ -110,7 +132,12 @@ private fun Header(name: String, subtitle: String?) {
 }
 
 @Composable
-private fun Loaded(probe: ProbeResult, raw: Boolean, onRaw: (Boolean) -> Unit, modifier: Modifier) {
+private fun ColumnScope.Loaded(
+    probe: ProbeResult,
+    raw: Boolean,
+    onRaw: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val name = probe.format.filename?.substringAfterLast('/') ?: "Unnamed file"
     Header(name, ProbeDetails.streamCounts(probe.streams))
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -150,7 +177,7 @@ private fun Details(probe: ProbeResult) {
             .groupBy(ProbeDetails::kindOf)
             .entries
             .sortedBy { it.key.ordinal }
-            .forEach { (kind, streams) ->
+            .forEach { [kind, streams] ->
                 Section(kind.heading) {
                     streams.forEach { StreamCard(it, probe.format) }
                 }
@@ -159,7 +186,10 @@ private fun Details(probe: ProbeResult) {
 }
 
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
+private fun Section(
+    title: String,
+    content: @Composable () -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             title,
@@ -183,9 +213,11 @@ private fun Card(content: @Composable () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StreamCard(s: ProbeStream, file: ProbeFormat) {
+private fun StreamCard(
+    s: ProbeStream,
+    file: ProbeFormat,
+) {
     Card {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(

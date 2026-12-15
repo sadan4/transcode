@@ -15,8 +15,7 @@ class SshConfigParserSpec :
                 Host !bad good
                 Match host foo
                   User x
-                """
-                    .trimIndent()
+                """.trimIndent()
             SshConfigParser.hosts(text) shouldBe listOf("sadanvps", "10.0.0.97", "nas", "good")
         }
 
@@ -27,8 +26,7 @@ class SshConfigParserSpec :
                 Host a b # trailing
                 Host a c?
                 Host=d
-                """
-                    .trimIndent()
+                """.trimIndent()
             SshConfigParser.hosts(text) shouldBe listOf("a", "b", "d")
         }
     })

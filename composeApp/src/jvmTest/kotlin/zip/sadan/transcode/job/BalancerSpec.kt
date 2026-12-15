@@ -26,18 +26,17 @@ private fun job(
     size: Long = GB,
     state: JobState = JobState.Queued,
     auto: Boolean = true,
-) =
-    Job(
-        id = id,
-        source = Location(source, "/m/$id.mkv"),
-        worker = worker,
-        preset = Preset.DEFAULT,
-        output = Location(source, "/m/out/$id.mkv"),
-        state = state,
-        inputSize = size,
-        createdAt = 0,
-        auto = auto,
-    )
+) = Job(
+    id = id,
+    source = Location(source, "/m/$id.mkv"),
+    worker = worker,
+    preset = Preset.DEFAULT,
+    output = Location(source, "/m/out/$id.mkv"),
+    state = state,
+    inputSize = size,
+    createdAt = 0,
+    auto = auto,
+)
 
 private fun auto(
     j: Job,
@@ -45,36 +44,37 @@ private fun auto(
     pixels: Double? = HOUR_1080P,
 ) = Balancer.Item.Auto(j, Work(pixels, j.inputSize), candidates)
 
-private fun node(m: Machine, slots: Int = 1, free: Long? = Long.MAX_VALUE) =
-    Balancer.Node(m, slots, free)
+private fun node(
+    m: Machine,
+    slots: Int = 1,
+    free: Long? = Long.MAX_VALUE,
+) = Balancer.Node(m, slots, free)
 
 /** [rates] = pixel rate per machine for the default preset; every link runs at [link] bytes/s. */
 private fun est(
     vararg rates: Pair<Machine, Double>,
     link: Double = 100e6,
     machines: List<Machine> = listOf(Machine.Local, BOX, NAS),
-) =
-    Estimator(
-        PerfData(
-            encode =
-                rates.map { (m, r) ->
-                    EncodeSample(
-                        m.id,
-                        Preset.DEFAULT.name,
-                        pixelRate = r,
-                        byteRate = r / 1000,
-                        samples = 1,
-                    )
-                },
-            links =
-                machines.flatMap { a ->
-                    machines.filter { it != a }.map { b -> LinkSample(a.id, b.id, link, 1) }
-                },
-        ),
-    )
+) = Estimator(
+    PerfData(
+        encode =
+            rates.map { [m, r] ->
+                EncodeSample(
+                    m.id,
+                    Preset.DEFAULT.name,
+                    pixelRate = r,
+                    byteRate = r / 1000,
+                    samples = 1,
+                )
+            },
+        links =
+            machines.flatMap { a ->
+                machines.filter { it != a }.map { b -> LinkSample(a.id, b.id, link, 1) }
+            },
+    ),
+)
 
-private fun Map<String, Balancer.Decision>.machine(id: String) =
-    (getValue(id) as Balancer.Decision.Pick).machine
+private fun Map<String, Balancer.Decision>.machine(id: String) = (getValue(id) as Balancer.Decision.Pick).machine
 
 class BalancerSpec :
     FunSpec({
@@ -190,24 +190,28 @@ class BalancerSpec :
             "a machine without twice the input free is skipped; none with room = LowDisk; unknown space = None",
         ) {
             val nodes = listOf(node(Machine.Local, free = GB), node(BOX, free = 3 * GB))
-            Balancer.plan(nodes, listOf(auto(job("a"))), est(Machine.Local to 1e7, BOX to 1e6))
+            Balancer
+                .plan(nodes, listOf(auto(job("a"))), est(Machine.Local to 1e7, BOX to 1e6))
                 .machine("a") shouldBe BOX
-            Balancer.plan(listOf(node(Machine.Local, free = GB)), listOf(auto(job("a"))), est())
+            Balancer
+                .plan(listOf(node(Machine.Local, free = GB)), listOf(auto(job("a"))), est())
                 .getValue("a") shouldBe Balancer.Decision.LowDisk
-            Balancer.plan(listOf(node(Machine.Local, free = null)), listOf(auto(job("a"))), est())
+            Balancer
+                .plan(listOf(node(Machine.Local, free = null)), listOf(auto(job("a"))), est())
                 .getValue("a")
                 .shouldBeInstanceOf<Balancer.Decision.None>()
         }
 
         test("only candidates are considered; none at all = None") {
             val nodes = listOf(node(Machine.Local), node(BOX))
-            Balancer.plan(
+            Balancer
+                .plan(
                     nodes,
                     listOf(auto(job("a"), candidates = setOf(Machine.Local))),
                     est(Machine.Local to 1e6, BOX to 1e9),
-                )
-                .machine("a") shouldBe Machine.Local
-            Balancer.plan(nodes, listOf(auto(job("a"), candidates = setOf(NAS))), est())
+                ).machine("a") shouldBe Machine.Local
+            Balancer
+                .plan(nodes, listOf(auto(job("a"), candidates = setOf(NAS))), est())
                 .getValue("a")
                 .shouldBeInstanceOf<Balancer.Decision.None>()
         }

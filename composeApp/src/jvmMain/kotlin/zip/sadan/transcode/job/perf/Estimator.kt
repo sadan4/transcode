@@ -12,7 +12,11 @@ class Estimator(
     private val data: PerfData,
     private val liveLinks: Map<Pair<String, String>, Double> = emptyMap(),
 ) {
-    fun encodeSec(work: Work, machine: Machine, preset: String): Double {
+    fun encodeSec(
+        work: Work,
+        machine: Machine,
+        preset: String,
+    ): Double {
         val forPreset = data.encode.filter { it.preset == preset }
         val mine = forPreset.firstOrNull { it.machine == machine.id }
         val ps = work.pixelSeconds
@@ -32,7 +36,11 @@ class Estimator(
      * Copy time; a remote-to-remote copy without its own measurement goes through Local (as
      * [zip.sadan.transcode.job.Transfer] does).
      */
-    fun transferSec(bytes: Double, from: Machine, to: Machine): Double {
+    fun transferSec(
+        bytes: Double,
+        from: Machine,
+        to: Machine,
+    ): Double {
         if (from == to || bytes <= 0) return 0.0
         link(from, to)?.let {
             return bytes / it
@@ -45,13 +53,17 @@ class Estimator(
     }
 
     /** Time to copy [job]'s encode from [worker] back to its source. */
-    fun copyOutSec(job: Job, worker: Machine): Double =
-        transferSec(job.inputSize * outRatio(job.preset.name), worker, job.source.machine)
+    fun copyOutSec(
+        job: Job,
+        worker: Machine,
+    ): Double = transferSec(job.inputSize * outRatio(job.preset.name), worker, job.source.machine)
 
-    fun outRatio(preset: String): Double =
-        data.outRatios.firstOrNull { it.preset == preset }?.ratio ?: DEFAULT_OUT_RATIO
+    fun outRatio(preset: String): Double = data.outRatios.firstOrNull { it.preset == preset }?.ratio ?: DEFAULT_OUT_RATIO
 
-    private fun link(from: Machine, to: Machine): Double? =
+    private fun link(
+        from: Machine,
+        to: Machine,
+    ): Double? =
         liveLinks[from.id to to.id]
             ?: data.links.firstOrNull { it.from == from.id && it.to == to.id }?.bytesPerSec
 

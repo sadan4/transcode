@@ -3,13 +3,13 @@ package zip.sadan.transcode.fs
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import zip.sadan.transcode.machine.LocalRunner
 import java.nio.file.Files
 import java.nio.file.Path
-import zip.sadan.transcode.machine.LocalRunner
 
 private fun tempTree(): Path {
     val root = Files.createTempDirectory("lister")
-    Files.writeString(root.resolve("it's a \$test \"x\".mkv"), "12345")
+    Files.writeString(root.resolve($$"it's a $test \"x\".mkv"), "12345")
     Files.createDirectories(root.resolve("sub"))
     Files.writeString(root.resolve("sub/b.MP4"), "abc")
     Files.writeString(root.resolve("c.txt"), "x")
@@ -41,7 +41,7 @@ class FileListerSpec :
         test("local recursive finds videos") {
             val root = tempTree()
             val got = LocalFileLister().listRecursive(root.toString(), setOf("mkv", "mp4"))
-            got.map { it.name } shouldBe listOf("it's a \$test \"x\".mkv", "b.MP4")
+            got.map { it.name } shouldBe listOf($$"it's a $test \"x\".mkv", "b.MP4")
             got.map { it.path } shouldBe got.map { it.path }.sorted()
             got[0].size shouldBe 5
         }
@@ -54,7 +54,7 @@ class FileListerSpec :
                     "sub" to true,
                     ".hidden" to false,
                     "c.txt" to false,
-                    "it's a \$test \"x\".mkv" to false,
+                    $$"it's a $test \"x\".mkv" to false,
                 )
         }
 
@@ -114,7 +114,8 @@ class FileListerSpec :
         }
 
         test("parse tolerates padded sizes from BSD wc") {
-            FindOutput.parse("/m", "f\t     123\t0\tx.mkv\u0000", recursive = false)
+            FindOutput
+                .parse("/m", "f\t     123\t0\tx.mkv\u0000", recursive = false)
                 .single()
                 .size shouldBe 123
         }
@@ -136,7 +137,7 @@ class FileListerSpec :
                 remote.list(d).map { it.name to it.isDir } shouldBe l.map { it.name to it.isDir }
                 val lr = local.listRecursive(d, setOf("mkv", "mp4"))
                 lr.map { it.name }.sorted() shouldBe
-                    listOf("b.MP4", "it's a \$test \"x\".mkv", "vidlink.mkv").sorted()
+                    listOf("b.MP4", $$"it's a $test \"x\".mkv", "vidlink.mkv").sorted()
                 remote.listRecursive(d, setOf("mkv", "mp4")).map { it.name } shouldBe
                     lr.map { it.name }
             }

@@ -22,7 +22,10 @@ object PosixPath {
      * A path typed for a Windows machine ([windows]) with `\` turned into `/` and a bare drive
      * (`D:`) into its root; unchanged otherwise, since `\` is an ordinary character in POSIX names.
      */
-    fun normalize(p: String, windows: Boolean): String {
+    fun normalize(
+        p: String,
+        windows: Boolean,
+    ): String {
         if (!windows) return p
         val s = p.replace('\\', '/')
         return if (DRIVE.matches(s)) trimDir(s) else s
@@ -40,13 +43,19 @@ object PosixPath {
         }
     }
 
-    fun join(a: String, b: String): String = if (a.endsWith("/")) a + b else "$a/$b"
+    fun join(
+        a: String,
+        b: String,
+    ): String = if (a.endsWith("/")) a + b else "$a/$b"
 
     /**
      * [p] with a leading `~` or `~/` replaced by [home]; any other path (including `~user/...`)
      * unchanged.
      */
-    fun expandHome(p: String, home: String): String =
+    fun expandHome(
+        p: String,
+        home: String,
+    ): String =
         when {
             p == "~" -> home
             p.startsWith("~/") -> join(home, p.removePrefix("~/"))
@@ -55,8 +64,10 @@ object PosixPath {
 
     fun name(p: String): String = p.trimEnd('/').substringAfterLast('/')
 
-    fun relativize(root: String, p: String): String =
-        p.removePrefix(if (root.endsWith("/")) root else "$root/")
+    fun relativize(
+        root: String,
+        p: String,
+    ): String = p.removePrefix(if (root.endsWith("/")) root else "$root/")
 
     /** Lowercase extension without the dot, or "" when the name has none. */
     fun extension(p: String): String {

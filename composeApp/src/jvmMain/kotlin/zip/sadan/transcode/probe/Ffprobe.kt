@@ -1,16 +1,24 @@
 package zip.sadan.transcode.probe
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.cancellation.CancellationException
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.store.SettingsStore
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.cancellation.CancellationException
 
 private val logger = KotlinLogging.logger {}
 
-class Ffprobe(private val registry: MachineRegistry, private val settings: SettingsStore) {
-    private data class Key(val machineId: String, val path: String, val size: Long, val mtime: Long)
+class Ffprobe(
+    private val registry: MachineRegistry,
+    private val settings: SettingsStore,
+) {
+    private data class Key(
+        val machineId: String,
+        val path: String,
+        val size: Long,
+        val mtime: Long,
+    )
 
     private val cache = ConcurrentHashMap<Key, ProbeResult>()
 
@@ -20,14 +28,20 @@ class Ffprobe(private val registry: MachineRegistry, private val settings: Setti
         mtimeHint: Long? = null,
     ): Result<ProbeResult> {
         val key =
-            if (sizeHint != null && mtimeHint != null)
+            if (sizeHint != null && mtimeHint != null) {
                 Key(location.machine.id, location.path, sizeHint, mtimeHint)
-            else null
-        key?.let { cache[it] }
+            } else {
+                null
+            }
+        key
+            ?.let { cache[it] }
             ?.let {
                 return Result.success(it)
             }
-        val bin = settings.settings.value.machineSettings(location.machine).ffprobe
+        val bin =
+            settings.settings.value
+                .machineSettings(location.machine)
+                .ffprobe
         val argv =
             listOf(
                 bin,

@@ -9,16 +9,19 @@ import zip.sadan.transcode.machine.Machine
 
 class JobPhaseSpec :
     FunSpec({
-        fun job(source: Machine, worker: Machine, state: JobState = JobState.Queued) =
-            Job(
-                id = "j",
-                source = Location(source, "/media/a.mkv"),
-                worker = worker,
-                preset = Preset.DEFAULT,
-                output = Location(source, "/media/av1/a.mkv"),
-                state = state,
-                createdAt = 1000L,
-            )
+        fun job(
+            source: Machine,
+            worker: Machine,
+            state: JobState = JobState.Queued,
+        ) = Job(
+            id = "j",
+            source = Location(source, "/media/a.mkv"),
+            worker = worker,
+            preset = Preset.DEFAULT,
+            output = Location(source, "/media/av1/a.mkv"),
+            state = state,
+            createdAt = 1000L,
+        )
 
         test("nextPhase per state and copy need") {
             val local = job(source = Machine.Local, worker = Machine.Local)

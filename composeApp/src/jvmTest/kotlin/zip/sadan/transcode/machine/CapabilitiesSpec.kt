@@ -7,7 +7,6 @@ import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
-import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -16,6 +15,8 @@ import kotlinx.coroutines.withTimeout
 import zip.sadan.transcode.machine.CommandRunner.Companion.run
 import zip.sadan.transcode.store.MachineSettings
 import zip.sadan.transcode.store.SettingsStore
+import java.nio.file.Files
+import kotlin.time.Duration.Companion.milliseconds
 
 class CapabilitiesSpec :
     FunSpec({
@@ -25,7 +26,14 @@ class CapabilitiesSpec :
 
         test("parse reads keys and encoders") {
             Capabilities.parse(output) shouldBe
-                Capabilities("/home/u", true, true, false, true, setOf("libsvtav1", "aac"))
+                Capabilities(
+                    "/home/u",
+                    ffmpeg = true,
+                    ffprobe = true,
+                    rsync = false,
+                    gnuFind = true,
+                    encoders = setOf("libsvtav1", "aac"),
+                )
         }
 
         test("parse reads the OS, POSIX unless the probe says windows") {
@@ -91,17 +99,18 @@ class CapabilitiesSpec :
 
         test("parseDf handles spaces in the filesystem name and the mount point") {
             val header = "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
-            DiskFree.parseDf(header + "//nas/my share 1000 400 600 40% /mnt/nas\n") shouldBe
+            DiskFree.parseDf("$header//nas/my share 1000 400 600 40% /mnt/nas\n") shouldBe
                 600L * 1024
             DiskFree.parseDf(header + "my pool/data 1000 400 77 84% /mnt/my disk\n") shouldBe
                 77L * 1024
         }
 
         test("script run locally reports ffmpeg and libsvtav1") {
-            val r = runBlocking {
-                LocalRunner()
-                    .run(listOf("sh", "-c", Capabilities.script(MachineSettings(Machine.Local))))
-            }
+            val r =
+                runBlocking {
+                    LocalRunner()
+                        .run(listOf("sh", "-c", Capabilities.script(MachineSettings(Machine.Local))))
+                }
             r.ok shouldBe true
             val caps = Capabilities.parse(r.stdout)
             caps.ffmpeg shouldBe true
@@ -135,26 +144,28 @@ class CapabilitiesSpec :
         }
 
         test("script run locally finds every required shell tool") {
-            val r = runBlocking {
-                LocalRunner()
-                    .run(listOf("sh", "-c", Capabilities.script(MachineSettings(Machine.Local))))
-            }
+            val r =
+                runBlocking {
+                    LocalRunner()
+                        .run(listOf("sh", "-c", Capabilities.script(MachineSettings(Machine.Local))))
+                }
             val caps = Capabilities.parse(r.stdout)
             caps.tools.keys shouldContainAll Capabilities.CORE_TOOLS + Capabilities.LOCAL_TOOLS
             caps.missingTools.filter { it !in Capabilities.LOCAL_TOOLS } shouldBe emptyList()
         }
 
         test("remote script checks find plus awk with GNU find, du without") {
-            val r = runBlocking {
-                LocalRunner()
-                    .run(
-                        listOf(
-                            "sh",
-                            "-c",
-                            Capabilities.script(MachineSettings(Machine.Remote("h"))),
-                        ),
-                    )
-            }
+            val r =
+                runBlocking {
+                    LocalRunner()
+                        .run(
+                            listOf(
+                                "sh",
+                                "-c",
+                                Capabilities.script(MachineSettings(Machine.Remote("h"))),
+                            ),
+                        )
+                }
             val caps = Capabilities.parse(r.stdout)
             caps.tools["find"] shouldBe true
             caps.tools.containsKey(if (caps.gnuFind) "awk" else "du") shouldBe true
@@ -174,8 +185,10 @@ class CapabilitiesSpec :
 
         test("freeBytes creates the directory and reports space") {
             val dir = Files.createTempDirectory("df").resolve("a b/c")
-            (runBlocking { DiskFree.freeBytes(LocalRunner(), PosixCommands, dir.toString()) } >
-                0L) shouldBe true
+            (
+                runBlocking { DiskFree.freeBytes(LocalRunner(), PosixCommands, dir.toString()) } >
+                    0L
+            ) shouldBe true
             Files.isDirectory(dir) shouldBe true
         }
 
@@ -201,10 +214,10 @@ class CapabilitiesSpec :
                 )
             }
             val expected = listOf(Machine.Local, Machine.Remote("alpha"), Machine.Remote("gamma"))
-            withTimeout(10_000) { svc.machines.first { it == expected } }
+            withTimeout(10_000.milliseconds) { svc.machines.first { it == expected } }
             svc.connect(Machine.Local)
             val st =
-                withTimeout(30_000) {
+                withTimeout(30_000.milliseconds) {
                     svc.status.first { it[Machine.Local.id] is MachineStatus.Online }
                 }
             (st[Machine.Local.id] as MachineStatus.Online).caps.ffmpeg shouldBe true
@@ -212,7 +225,9 @@ class CapabilitiesSpec :
             svc.capabilities(Machine.Remote("alpha")) shouldBe null
         }
 
-        class FakeRunner(val onRun: () -> CommandResult) : CommandRunner {
+        class FakeRunner(
+            val onRun: () -> CommandResult,
+        ) : CommandRunner {
             override val machine: Machine = Machine.Local
 
             override suspend fun run(cmd: Cmd): CommandResult = onRun()
@@ -233,7 +248,7 @@ class CapabilitiesSpec :
                 }
             svc.connect(Machine.Local)
             return runBlocking {
-                withTimeout(10_000) {
+                withTimeout(10_000.milliseconds) {
                     svc.status.first { it[Machine.Local.id] is MachineStatus.Offline }
                 }
             }[Machine.Local.id]

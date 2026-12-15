@@ -21,14 +21,12 @@ data class SourceFacts(
                             it.codecType == "video" &&
                                 it.disposition["attached_pic"] != 1 &&
                                 it.codecName != null
-                        }
-                        .map { s ->
+                        }.map { s ->
                             val tenBit =
                                 s.pixFmt?.let { DEEP_PIX.containsMatchIn(it) } == true ||
                                     (s.bitsPerRawSample?.toIntOrNull() ?: 0) >= 10
                             VideoFact(s.codecName!!, tenBit, s.colorTransfer in HDR_TRANSFERS)
-                        }
-                        .toSet(),
+                        }.toSet(),
                 audio =
                     streams
                         .filter { it.codecType == "audio" && it.codecName != null }

@@ -1,13 +1,16 @@
 package zip.sadan.transcode.review
 
-import kotlin.math.abs
 import zip.sadan.transcode.probe.ProbeResult
+import kotlin.math.abs
 
 object Verify {
     private const val DURATION_TOLERANCE_SEC = 1.0
     private val KNOWN_TYPES = listOf("video", "audio", "subtitle", "attachment", "data")
 
-    fun compare(input: ProbeResult, output: ProbeResult): VerifyReport {
+    fun compare(
+        input: ProbeResult,
+        output: ProbeResult,
+    ): VerifyReport {
         val inputSize = input.format.sizeBytes ?: 0L
         val outputSize = output.format.sizeBytes ?: 0L
         val saved = if (inputSize == 0L) 0.0 else (1.0 - outputSize.toDouble() / inputSize) * 100.0

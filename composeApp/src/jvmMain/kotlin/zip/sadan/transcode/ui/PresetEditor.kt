@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +15,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +40,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
 import zip.sadan.transcode.Preset
 import zip.sadan.transcode.machine.ShellQuote
 import zip.sadan.transcode.preset.AudioCodec
@@ -55,6 +54,7 @@ import zip.sadan.transcode.preset.SourceFamily
 import zip.sadan.transcode.preset.SubtitleMode
 import zip.sadan.transcode.preset.Target
 import zip.sadan.transcode.preset.VideoCodec
+import kotlin.math.roundToInt
 
 private val HEIGHTS: List<Int?> = listOf(null, 2160, 1440, 1080, 720, 480)
 private val AUDIO_BITRATES: List<Int?> = listOf(null, 96, 128, 160, 192, 256, 320, 384, 448, 640)
@@ -100,11 +100,12 @@ internal fun PresetCard(
                     CommitField(
                         preset.name,
                         "Name",
-                        Modifier.weight(1f),
+                        modifier = Modifier.weight(1f),
                         error = { if (it.isBlank()) "required" else null },
-                    ) { v ->
-                        onChange(preset.copy(name = v.trim()))
-                    }
+                        onCommit = { v ->
+                            onChange(preset.copy(name = v.trim()))
+                        },
+                    )
                 } else {
                     Column(Modifier.weight(1f)) {
                         Text(
@@ -134,7 +135,9 @@ internal fun PresetCard(
                 focus.clearFocus()
                 when {
                     useBuilder == (preset.builder != null) -> Unit
+
                     useBuilder -> confirmBuilder = true
+
                     // The generated args stay as the starting point for hand editing.
                     else -> onChange(preset.copy(builder = null))
                 }
@@ -190,22 +193,30 @@ private fun builderFrom(preset: Preset): PresetBuilder {
 }
 
 @Composable
-private fun CustomFields(preset: Preset, onChange: (Preset) -> Unit) {
+private fun CustomFields(
+    preset: Preset,
+    onChange: (Preset) -> Unit,
+) {
     CommitField(
         value = ShellQuote.joinForDisplay(preset.args),
         label = "ffmpeg args",
         modifier = Modifier.fillMaxWidth(),
         error = {
-            PresetForm.parseArgs(it).exceptionOrNull()?.message?.let { m -> "Invalid args: $m" }
+            PresetForm
+                .parseArgs(it)
+                .exceptionOrNull()
+                ?.message
+                ?.let { m -> "Invalid args: $m" }
         },
-    ) { v ->
-        PresetForm.parseArgs(v).onSuccess { args -> onChange(preset.copy(args = args)) }
-    }
+        onCommit = { v ->
+            PresetForm.parseArgs(v).onSuccess { args -> onChange(preset.copy(args = args)) }
+        },
+    )
     Hint("Passed to ffmpeg as written, between the input and the output file.")
 }
 
 @Composable
-private fun BuilderFields(
+private fun ColumnScope.BuilderFields(
     b: PresetBuilder,
     machineEncoders: List<Pair<String, Set<String>>>,
     onChange: (PresetBuilder) -> Unit,
@@ -358,9 +369,11 @@ private fun BuilderFields(
     Heading("Subtitles")
     Choice(SubtitleMode.entries, b.subtitles, { it.label }) { onChange(b.copy(subtitles = it)) }
     Hint(
-        if (b.subtitles == SubtitleMode.COPY)
+        if (b.subtitles == SubtitleMode.COPY) {
             "Keeps every subtitle track, plus attached fonts used by styled subtitles."
-        else "Removes all subtitle tracks and attached fonts.",
+        } else {
+            "Removes all subtitle tracks and attached fonts."
+        },
     )
 
     HorizontalDivider()
@@ -369,20 +382,26 @@ private fun BuilderFields(
         label = "Extra ffmpeg args (added after the builder's)",
         modifier = Modifier.fillMaxWidth(),
         error = {
-            PresetForm.parseArgs(it).exceptionOrNull()?.message?.let { m -> "Invalid args: $m" }
+            PresetForm
+                .parseArgs(it)
+                .exceptionOrNull()
+                ?.message
+                ?.let { m -> "Invalid args: $m" }
         },
-    ) { v ->
-        PresetForm.parseArgs(v).onSuccess { onChange(b.copy(extraArgs = it)) }
-    }
+        onCommit = { v ->
+            PresetForm.parseArgs(v).onSuccess { onChange(b.copy(extraArgs = it)) }
+        },
+    )
 
     Text("Resulting ffmpeg args", style = MaterialTheme.typography.labelLarge)
     if (b.audioPerFile) {
-        val example = buildList {
-            add("-c:a:N")
-            add(b.audio.encoder)
-            b.audioBitrateK?.let { addAll(listOf("-b:a:N", "${it}k")) }
-            if (b.stereoDownmix) addAll(listOf("-ac:a:N", "2"))
-        }
+        val example =
+            buildList {
+                add("-c:a:N")
+                add(b.audio.encoder)
+                b.audioBitrateK?.let { addAll(listOf("-b:a:N", "${it}k")) }
+                if (b.stereoDownmix) addAll(listOf("-ac:a:N", "2"))
+            }
         Hint("Plus, for each matching audio track N of the file: ${example.joinToString(" ")}")
     }
     Surface(
@@ -402,12 +421,15 @@ private fun BuilderFields(
 }
 
 @Composable
-private fun ConvertingFrom(target: VideoCodec) {
+private fun ColumnScope.ConvertingFrom(target: VideoCodec) {
     var open by remember { mutableStateOf(false) }
     TextButton(onClick = { open = !open }) {
         Text(
-            if (open) "Hide what to expect from each source codec"
-            else "Show what to expect from each source codec",
+            if (open) {
+                "Hide what to expect from each source codec"
+            } else {
+                "Show what to expect from each source codec"
+            },
         )
     }
     if (open) {
@@ -423,7 +445,10 @@ private fun ConvertingFrom(target: VideoCodec) {
 }
 
 @Composable
-internal fun NoteLine(severity: Severity, text: String) {
+internal fun NoteLine(
+    severity: Severity,
+    text: String,
+) {
     val warn = severity == Severity.WARN
     Text(
         (if (warn) "Warning: " else "") + text,
@@ -449,7 +474,10 @@ private fun CodecSummary(info: CodecInfo) {
 }
 
 @Composable
-private fun Availability(encoder: String, machineEncoders: List<Pair<String, Set<String>>>) {
+private fun Availability(
+    encoder: String,
+    machineEncoders: List<Pair<String, Set<String>>>,
+) {
     if (machineEncoders.isEmpty()) {
         Hint("No machine has been checked yet, so encoder support is unknown.")
         return
@@ -458,7 +486,7 @@ private fun Availability(encoder: String, machineEncoders: List<Pair<String, Set
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        machineEncoders.forEach { (label, encoders) -> Chip(label, encoder in encoders) }
+        machineEncoders.forEach { [label, encoders] -> Chip(label, encoder in encoders) }
     }
 }
 
@@ -494,16 +522,23 @@ private fun LabeledSlider(
             // Tick marks only where there are few enough to read; wide CRF ranges snap by rounding
             // instead.
             steps =
-                if (range.last - range.first <= 20) (range.last - range.first - 1).coerceAtLeast(0)
-                else 0,
+                if (range.last - range.first <= 20) {
+                    (range.last - range.first - 1).coerceAtLeast(0)
+                } else {
+                    0
+                },
             modifier = Modifier.width(480.dp),
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, onPick: (T) -> Unit) {
+private fun <T> Choice(
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onPick: (T) -> Unit,
+) {
     SingleChoiceSegmentedButtonRow {
         options.forEachIndexed { i, o ->
             SegmentedButton(

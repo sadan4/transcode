@@ -32,9 +32,10 @@ class LoggedRunnerSpec :
         }
 
         test("a wrapped runner passes results through") {
-            val r = runBlocking {
-                LoggedRunner(LocalRunner()).run(listOf("sh", "-c", "echo o; echo e >&2; exit 3"))
-            }
+            val r =
+                runBlocking {
+                    LoggedRunner(LocalRunner()).run(listOf("sh", "-c", "echo o; echo e >&2; exit 3"))
+                }
             r.exitCode shouldBe 3
             r.stdout shouldBe "o\n"
             r.stderr shouldBe "e\n"

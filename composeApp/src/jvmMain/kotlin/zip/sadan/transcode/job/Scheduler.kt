@@ -1,11 +1,9 @@
 package zip.sadan.transcode.job
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job as Coroutine
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +19,9 @@ import zip.sadan.transcode.job.perf.Work
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
+import java.util.UUID
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.Job as Coroutine
 
 private val logger = KotlinLogging.logger {}
 
@@ -92,7 +93,11 @@ class Scheduler(
      * An executing phase; [transfer] = it holds a transfer slot (else an encode slot, unless
      * [phase] is a same-machine stage-out, which holds neither).
      */
-    private class Running(val worker: Machine, val phase: Phase, val transfer: Boolean) {
+    private class Running(
+        val worker: Machine,
+        val phase: Phase,
+        val transfer: Boolean,
+    ) {
         @Volatile var userCancelled = false
         lateinit var coroutine: Coroutine
     }
@@ -164,20 +169,21 @@ class Scheduler(
                 .filter { it.state == JobState.Interrupted || it.cleanupPending }
                 .forEach { launchCleanup(it) }
             requestConnections(jobs.filter { !it.state.terminal || it.cleanupPending })
-            loop = scope.launch {
-                launch { settings.settings.collect { signal() } }
-                // Running jobs' progress moves the ETA between ticks; at most once a second.
-                launch {
-                    _progress.collect {
-                        _queueEta.value = guarded("queue eta") { estimateQueue(store.jobs.value) }
-                        delay(ETA_REFRESH_MS)
+            loop =
+                scope.launch {
+                    launch { settings.settings.collect { signal() } }
+                    // Running jobs' progress moves the ETA between ticks; at most once a second.
+                    launch {
+                        _progress.collect {
+                            _queueEta.value = guarded("queue eta") { estimateQueue(store.jobs.value) }
+                            delay(ETA_REFRESH_MS.milliseconds)
+                        }
+                    }
+                    while (true) {
+                        guard("dispatch") { dispatch() }
+                        withTimeoutOrNull(nextWaitMs().milliseconds) { wake.receive() }
                     }
                 }
-                while (true) {
-                    guard("dispatch") { dispatch() }
-                    withTimeoutOrNull(nextWaitMs()) { wake.receive() }
-                }
-            }
         }
     }
 
@@ -201,14 +207,18 @@ class Scheduler(
             }
             val job = store.get(id) ?: return
             when {
-                job.state == JobState.Queued || job.state == JobState.BlockedLowDisk ->
+                job.state == JobState.Queued || job.state == JobState.BlockedLowDisk -> {
                     store.upsert(
                         job.copy(
                             state = JobState.Cancelled,
                             finishedAt = System.currentTimeMillis(),
                         ),
                     )
-                job.isResting() || job.isReattach() -> cancelRest(job)
+                }
+
+                job.isResting() || job.isReattach() -> {
+                    cancelRest(job)
+                }
             }
         }
         signal()
@@ -225,12 +235,13 @@ class Scheduler(
             // share.
             if (
                 job.state !in RETRYABLE ||
-                    job.cleanupPending ||
-                    id in running ||
-                    id in cleanups ||
-                    id in removing
-            )
+                job.cleanupPending ||
+                id in running ||
+                id in cleanups ||
+                id in removing
+            ) {
                 return
+            }
             store.upsert(
                 Job(
                     id = UUID.randomUUID().toString(),
@@ -254,7 +265,10 @@ class Scheduler(
      * then; a cleanup that can't finish now is retried like any other). Not while the job runs or
      * its cleanup is pending or running (the cleanup targets the old worker).
      */
-    fun reassign(id: String, worker: Machine?) {
+    fun reassign(
+        id: String,
+        worker: Machine?,
+    ) {
         synchronized(lock) {
             val job = store.get(id) ?: return
             if (job.cleanupPending || id in running || id in cleanups || id in removing) return
@@ -275,6 +289,7 @@ class Scheduler(
                         ),
                     )
                 }
+
                 JobState.Staged -> {
                     if (!auto && job.worker == target) return
                     val moving =
@@ -288,14 +303,20 @@ class Scheduler(
                     store.upsert(moving)
                     launchCleanup(moving) { signal() }
                 }
-                else -> return
+
+                else -> {
+                    return
+                }
             }
         }
         store.get(id)?.let { requestConnections(listOf(it)) }
         signal()
     }
 
-    fun move(id: String, delta: Int) {
+    fun move(
+        id: String,
+        delta: Int,
+    ) {
         store.move(id, delta)
         signal()
     }
@@ -311,9 +332,9 @@ class Scheduler(
             if (job.state.active || id in running || id in removing) return
             if (
                 job.state == JobState.Interrupted ||
-                    job.isResting() ||
-                    job.cleanupPending ||
-                    job.reviewCopy != null
+                job.isResting() ||
+                job.cleanupPending ||
+                job.reviewCopy != null
             ) {
                 removing += id
                 // Cancelled first: a cleanup that can't finish now leaves it pending, and a
@@ -323,13 +344,13 @@ class Scheduler(
                     if (job.isResting()) {
                         retryAt.remove(id)
                         retryBackoff.remove(id)
-                        job.copy(
+                        job
+                            .copy(
                                 state = JobState.Cancelled,
                                 finishedAt = System.currentTimeMillis(),
                                 cleanupPending = true,
                                 error = null,
-                            )
-                            .also(store::upsert)
+                            ).also(store::upsert)
                     } else {
                         job
                     }
@@ -337,8 +358,11 @@ class Scheduler(
                     removing -= id
                     val current = store.get(id) ?: return@launchCleanup
                     when {
-                        !completed -> Unit
-                        current.cleanupPending ->
+                        !completed -> {
+                            Unit
+                        }
+
+                        current.cleanupPending -> {
                             store.upsert(
                                 current.copy(
                                     error =
@@ -346,7 +370,11 @@ class Scheduler(
                                             "; $NOT_REMOVED",
                                 ),
                             )
-                        else -> store.remove(id)
+                        }
+
+                        else -> {
+                            store.remove(id)
+                        }
                     }
                 }
             } else {
@@ -361,8 +389,11 @@ class Scheduler(
      * then is persisted Cancelled + cleanupPending, so the next launch's cleanup kills and removes
      * it instead of re-attaching it.
      */
-    suspend fun shutdown(cancelEncodes: Boolean, timeoutMs: Long = Long.MAX_VALUE) {
-        val (dispatcher, jobs) =
+    suspend fun shutdown(
+        cancelEncodes: Boolean,
+        timeoutMs: Long = Long.MAX_VALUE,
+    ) {
+        val [dispatcher, jobs] =
             synchronized(lock) {
                 stopped = true
                 val l = loop
@@ -371,7 +402,7 @@ class Scheduler(
                 // Snapshot first: a cancelled job may resume inline and leave `running` (the lock
                 // is reentrant).
                 val entries = running.entries.map { it.key to it.value }
-                entries.forEach { (_, it) ->
+                entries.forEach { [_, it] ->
                     // A user cancel already in flight stays a user cancel.
                     it.userCancelled = it.userCancelled || cancelEncodes
                     it.coroutine.cancel()
@@ -379,7 +410,7 @@ class Scheduler(
                 l to entries
             }
         val joined =
-            withTimeoutOrNull(timeoutMs) {
+            withTimeoutOrNull(timeoutMs.milliseconds) {
                 dispatcher?.join()
                 jobs.map { it.second.coroutine }.joinAll()
             } != null
@@ -389,7 +420,7 @@ class Scheduler(
     /** The user's cancel of these jobs didn't finish: record it, so they are never re-attached. */
     private fun markCancelUnfinished(jobs: List<Pair<String, Running>>) =
         synchronized(lock) {
-            for ((id, entry) in jobs) {
+            for ([id, entry] in jobs) {
                 if (running[id] !== entry) continue
                 guard("mark cancelled $id") {
                     val current = store.get(id)
@@ -409,8 +440,11 @@ class Scheduler(
 
     private fun requestConnections(jobs: List<Job>) {
         val auto =
-            if (jobs.any { it.awaitsBinding() }) guarded("pool") { pool() }.orEmpty()
-            else emptyList()
+            if (jobs.any { it.awaitsBinding() }) {
+                guarded("pool") { pool() }.orEmpty()
+            } else {
+                emptyList()
+            }
         (jobs.flatMap { listOfNotNull(it.worker, it.source.machine, it.pendingWorker) } + auto)
             .distinct()
             .forEach { m -> guard("connect $m") { connect(m) } }
@@ -470,8 +504,11 @@ class Scheduler(
         val s = settings.settings.value
         val unbound = pending.filter { it.awaitsBinding() }
         val autoNodes =
-            if (unbound.isEmpty()) emptyList()
-            else guarded("pool") { pool() }.orEmpty().distinct().filter { online(it) }
+            if (unbound.isEmpty()) {
+                emptyList()
+            } else {
+                guarded("pool") { pool() }.orEmpty().distinct().filter { online(it) }
+            }
         val nodes =
             (pending.filter { !it.awaitsBinding() }.map { it.worker } + autoNodes).distinct().map {
                 Balancer.Node(it, s.machineSettings(it).maxConcurrent, Long.MAX_VALUE)
@@ -484,9 +521,14 @@ class Scheduler(
             val p = progress[job.id]
             val left = p?.fraction?.let { (1 - it).coerceIn(0.0, 1.0) } ?: 1.0
             when {
-                job.state == JobState.Encoded -> tails[job.id] = est.copyOutSec(job, job.worker)
-                job.state == JobState.StagingOut ->
+                job.state == JobState.Encoded -> {
+                    tails[job.id] = est.copyOutSec(job, job.worker)
+                }
+
+                job.state == JobState.StagingOut -> {
                     tails[job.id] = est.copyOutSec(job, job.worker) * left
+                }
+
                 job.awaitsBinding() -> {
                     val w = synchronized(lock) { work[job.id] } ?: Work(null, job.inputSize)
                     val candidates =
@@ -495,10 +537,10 @@ class Scheduler(
                                 canRunCache.getOrPut(m to job.preset.name) {
                                     guarded("canRun $m") { canRun(m, job.preset) } == true
                                 }
-                            }
-                            .toSet()
+                            }.toSet()
                     items += Balancer.Item.Auto(job, w, candidates)
                 }
+
                 job.state == JobState.Encoding -> {
                     val remaining =
                         p?.etaSeconds?.toDouble()
@@ -509,12 +551,16 @@ class Scheduler(
                             }
                     items += Balancer.Item.Pinned(job, job.knownWork(), remaining, running = true)
                 }
+
                 job.state == JobState.StagingIn -> {
                     val copy =
                         est.transferSec(job.inputSize.toDouble(), job.source.machine, job.worker)
                     items += Balancer.Item.Pinned(job, job.knownWork(), readySec = copy * left)
                 }
-                else -> items += Balancer.Item.Pinned(job, job.knownWork())
+
+                else -> {
+                    items += Balancer.Item.Pinned(job, job.knownWork())
+                }
             }
         }
         // Running encodes hold their slots first, then the rest in queue order (as planAuto).
@@ -550,7 +596,10 @@ class Scheduler(
      * first retry comes [recheckIntervalMs] after the job is first seen pending, then the wait
      * doubles up to [MAX_RETRY_BACKOFF_MS].
      */
-    private fun retryCleanups(jobs: List<Job>, now: Long) {
+    private fun retryCleanups(
+        jobs: List<Job>,
+        now: Long,
+    ) {
         val pending = jobs.filter { it.cleanupPending }.map { it.id }.toSet()
         cleanupRetryAt.keys.retainAll(pending)
         cleanupBackoff.keys.retainAll(pending)
@@ -588,16 +637,20 @@ class Scheduler(
         for (job in jobs) {
             if (job.isReattach() || job.cleanupPending) continue
             if (job.awaitsBinding()) {
-                if (job.pendingWorker == null)
+                if (job.pendingWorker == null) {
                     startAuto(job, decisions[job.id], free, reasons, picks, now)
+                }
                 continue
             }
             val phase = job.nextPhase() ?: continue
             val worker = job.worker
             if (!synchronized(lock) { !busy(job.id) && canStart(job, phase, now) }) continue
             val needed =
-                if (phase == Phase.Encode) listOf(worker)
-                else listOf(worker, job.source.machine).distinct()
+                if (phase == Phase.Encode) {
+                    listOf(worker)
+                } else {
+                    listOf(worker, job.source.machine).distinct()
+                }
             val offline = needed.firstOrNull { !isOnline(it) }
             if (offline != null) {
                 reasons[job.id] = "waiting: ${label(offline)} ${notOnlineReason(offline)}"
@@ -606,8 +659,9 @@ class Scheduler(
             // Only a job leaving the queue claims new disk on the worker.
             val leavesQueue = job.state == JobState.Queued || job.state == JobState.BlockedLowDisk
             val bytes =
-                if (!leavesQueue) null
-                else {
+                if (!leavesQueue) {
+                    null
+                } else {
                     val result = free.getOrPut(worker) { freeBytesResult(worker) }
                     result.getOrElse { e ->
                         reasons[job.id] = "disk check failed: ${e.message ?: e}"
@@ -625,15 +679,16 @@ class Scheduler(
                 val current = store.get(job.id)
                 if (
                     current != null &&
-                        current.worker == worker &&
-                        !current.isReattach() &&
-                        current.nextPhase() == phase &&
-                        !current.cleanupPending &&
-                        !busy(current.id)
+                    current.worker == worker &&
+                    !current.isReattach() &&
+                    current.nextPhase() == phase &&
+                    !current.cleanupPending &&
+                    !busy(current.id)
                 ) {
                     if (bytes != null && bytes < current.inputSize * 2) {
-                        if (current.state != JobState.BlockedLowDisk)
+                        if (current.state != JobState.BlockedLowDisk) {
                             store.upsert(current.copy(state = JobState.BlockedLowDisk))
+                        }
                     } else if (canStart(current, phase, now)) {
                         launchExecute(current)
                     }
@@ -661,8 +716,7 @@ class Scheduler(
                             !it.cleanupPending &&
                             it.pendingWorker == null &&
                             !busy(it.id)
-                    }
-                    .also { w -> work.keys.retainAll(w.map { it.id }.toSet()) }
+                    }.also { w -> work.keys.retainAll(w.map { it.id }.toSet()) }
             }
         if (waiting.isEmpty()) return emptyMap()
         val s = settings.settings.value
@@ -728,22 +782,21 @@ class Scheduler(
                             it.worker in onNodes &&
                                 !it.awaitsBinding() &&
                                 it.state in
-                                    setOf(
-                                        JobState.Queued,
-                                        JobState.BlockedLowDisk,
-                                        JobState.StagingIn,
-                                        JobState.Staged,
-                                    )
-                        }
-                        .map { Balancer.Item.Pinned(it, it.knownWork()) }
+                                setOf(
+                                    JobState.Queued,
+                                    JobState.BlockedLowDisk,
+                                    JobState.StagingIn,
+                                    JobState.Staged,
+                                )
+                        }.map { Balancer.Item.Pinned(it, it.knownWork()) }
                 runningEncodes + waitingPinned
             }
         // Queue order between pinned and Auto jobs: running encodes first, then everything waiting
         // as queued.
-        val order = jobs.withIndex().associate { (i, j) -> j.id to i }
+        val order = jobs.withIndex().associate { [i, j] -> j.id to i }
         val items =
-            pinned.filter { (it as Balancer.Item.Pinned).running } +
-                (pinned.filter { !(it as Balancer.Item.Pinned).running } + auto).sortedBy {
+            pinned.filter { it.running } +
+                (pinned.filter { !it.running } + auto).sortedBy {
                     order[it.job.id] ?: Int.MAX_VALUE
                 }
         return Balancer.plan(
@@ -766,8 +819,14 @@ class Scheduler(
         now: Long,
     ) {
         when (decision) {
-            null -> reasons.putIfAbsent(job.id, "auto: waiting for earlier Auto jobs to be placed")
-            is Balancer.Decision.None -> reasons[job.id] = "auto: ${decision.reason}"
+            null -> {
+                reasons.putIfAbsent(job.id, "auto: waiting for earlier Auto jobs to be placed")
+            }
+
+            is Balancer.Decision.None -> {
+                reasons[job.id] = "auto: ${decision.reason}"
+            }
+
             Balancer.Decision.LowDisk -> {
                 reasons[job.id] = "auto: no machine has twice the source size free"
                 synchronized(lock) {
@@ -775,14 +834,15 @@ class Scheduler(
                     val current = store.get(job.id) ?: return
                     if (
                         current.awaitsBinding() &&
-                            current.state == JobState.Queued &&
-                            !current.cleanupPending &&
-                            !busy(current.id)
+                        current.state == JobState.Queued &&
+                        !current.cleanupPending &&
+                        !busy(current.id)
                     ) {
                         store.upsert(current.copy(state = JobState.BlockedLowDisk))
                     }
                 }
             }
+
             is Balancer.Decision.Pick -> {
                 val m = decision.machine
                 val others =
@@ -794,19 +854,24 @@ class Scheduler(
                     val current = store.get(job.id) ?: return
                     if (
                         !current.awaitsBinding() ||
-                            current.cleanupPending ||
-                            current.pendingWorker != null ||
-                            busy(current.id)
-                    )
+                        current.cleanupPending ||
+                        current.pendingWorker != null ||
+                        busy(current.id)
+                    ) {
                         return
+                    }
                     val bound = current.copy(worker = m, state = JobState.Queued)
                     val phase = bound.nextPhase() ?: return
                     val bytes = free[m]?.getOrNull()
                     when {
-                        !canStart(bound, phase, now) ->
+                        !canStart(bound, phase, now) -> {
                             reasons[job.id] = "auto: waiting for ${label(m)} ($estimate)"
-                        bytes == null || bytes < bound.inputSize * 2 ->
+                        }
+
+                        bytes == null || bytes < bound.inputSize * 2 -> {
                             reasons[job.id] = "auto: waiting for disk space on ${label(m)}"
+                        }
+
                         else -> {
                             store.upsert(bound)
                             launchExecute(bound)
@@ -815,8 +880,9 @@ class Scheduler(
                         }
                     }
                     // Room exists somewhere now: no longer blocked, just waiting.
-                    if (current.state == JobState.BlockedLowDisk)
+                    if (current.state == JobState.BlockedLowDisk) {
                         store.upsert(current.copy(state = JobState.Queued))
+                    }
                     picks[job.id] = AutoPick(m, decision.finishSec)
                 }
             }
@@ -833,13 +899,20 @@ class Scheduler(
     /**
      * Holding [lock]. Whether [job]'s [phase] has its slot (and run-ahead room, or retry time) now.
      */
-    private fun canStart(job: Job, phase: Phase, now: Long): Boolean {
+    private fun canStart(
+        job: Job,
+        phase: Phase,
+        now: Long,
+    ): Boolean {
         val worker = job.worker
         val ms = settings.settings.value.machineSettings(worker)
         val here = running.values.filter { it.worker == worker }
         val transferFree = here.count { it.transfer } < ms.maxTransfers
         return when (phase) {
-            Phase.Encode -> here.count { it.phase == Phase.Encode } < ms.maxConcurrent
+            Phase.Encode -> {
+                here.count { it.phase == Phase.Encode } < ms.maxConcurrent
+            }
+
             Phase.StageIn -> {
                 // Read the store, not the tick's snapshot: jobs launched this tick changed state
                 // since.
@@ -849,8 +922,10 @@ class Scheduler(
                     }
                 transferFree && here.count { it.phase == Phase.StageIn } + staged < ms.maxConcurrent
             }
-            Phase.StageOut ->
+
+            Phase.StageOut -> {
                 (retryAt[job.id] ?: 0) <= now && (!job.usesTransferSlot(phase) || transferFree)
+            }
         }
     }
 
@@ -867,7 +942,10 @@ class Scheduler(
         entry.coroutine = scope.launch(start = CoroutineStart.UNDISPATCHED) { execute(job, entry) }
     }
 
-    private suspend fun execute(job: Job, entry: Running) {
+    private suspend fun execute(
+        job: Job,
+        entry: Running,
+    ) {
         var result: Job? = null
         try {
             result =
@@ -898,8 +976,9 @@ class Scheduler(
             }
             signal()
         }
-        if (result.state == JobState.AwaitingReview)
+        if (result.state == JobState.AwaitingReview) {
             guard("onJobFinished ${job.id}") { onJobFinished(result) }
+        }
     }
 
     /**
@@ -907,7 +986,10 @@ class Scheduler(
      * stage-out (Encoded with an error) waits (doubling backoff) and runs again; anything else
      * resets the backoff.
      */
-    private fun settle(result: Job, entry: Running) {
+    private fun settle(
+        result: Job,
+        entry: Running,
+    ) {
         val id = result.id
         if (entry.userCancelled && result.isResting()) {
             cancelRest(result)
@@ -945,16 +1027,20 @@ class Scheduler(
      * Holding [lock]. Runs after any cleanup already in flight for the job. [then] runs (holding
      * [lock]) when done, with `completed = false` if the cleanup threw or was cancelled.
      */
-    private fun launchCleanup(job: Job, then: (completed: Boolean) -> Unit = {}) {
+    private fun launchCleanup(
+        job: Job,
+        then: (completed: Boolean) -> Unit = {},
+    ) {
         val prior = cleanups[job.id]
         var completed = false
-        val c = scope.launch {
-            prior?.join()
-            guard("cleanup ${job.id}") {
-                executor.cleanupInterrupted(store.get(job.id) ?: job)
-                completed = true
+        val c =
+            scope.launch {
+                prior?.join()
+                guard("cleanup ${job.id}") {
+                    executor.cleanupInterrupted(store.get(job.id) ?: job)
+                    completed = true
+                }
             }
-        }
         cleanups[job.id] = c
         c.invokeOnCompletion { cause ->
             synchronized(lock) {
@@ -965,7 +1051,10 @@ class Scheduler(
     }
 
     /** Runs [block]; any exception but cancellation is logged and swallowed (null). */
-    private inline fun <T> guarded(what: String, block: () -> T): T? =
+    private inline fun <T> guarded(
+        what: String,
+        block: () -> T,
+    ): T? =
         try {
             block()
         } catch (e: CancellationException) {
@@ -976,7 +1065,10 @@ class Scheduler(
         }
 
     /** Runs [block]; any exception but cancellation is logged and swallowed. */
-    private inline fun guard(what: String, block: () -> Unit) {
+    private inline fun guard(
+        what: String,
+        block: () -> Unit,
+    ) {
         try {
             block()
         } catch (e: CancellationException) {
@@ -986,7 +1078,10 @@ class Scheduler(
         }
     }
 
-    private fun report(what: String, e: Exception) {
+    private fun report(
+        what: String,
+        e: Exception,
+    ) {
         logger.error(e) { "$what failed" }
     }
 
@@ -1010,8 +1105,7 @@ class Scheduler(
     private fun Job.isResting() = state == JobState.Staged || state == JobState.Encoded
 
     /** An Auto job not yet bound to a worker. */
-    private fun Job.awaitsBinding() =
-        auto && (state == JobState.Queued || state == JobState.BlockedLowDisk)
+    private fun Job.awaitsBinding() = auto && (state == JobState.Queued || state == JobState.BlockedLowDisk)
 
     /** Work from what stage-in recorded, else by size. */
     private fun Job.knownWork(): Work {
@@ -1033,11 +1127,13 @@ class Scheduler(
     private companion object {
         const val MAX_RETRY_BACKOFF_MS = 10 * 60 * 1000L
         const val NOT_REMOVED = "not removed until cleanup succeeds"
+
         /** Fewest waiting Auto jobs planned per tick (else twice the pool's encode slots). */
         const val MIN_LOOKAHEAD = 4
         const val ETA_REFRESH_MS = 1_000L
         val RETRYABLE =
             setOf(JobState.Failed, JobState.Cancelled, JobState.Interrupted, JobState.Rejected)
+
         /** Jobs still on their way to review. */
         val QUEUED_FOR_ETA =
             setOf(

@@ -20,8 +20,9 @@ object SshConfigParser {
 
     private fun stripComment(line: String): String {
         for (i in line.indices) {
-            if (line[i] == '#' && (i == 0 || line[i - 1].isWhitespace()))
+            if (line[i] == '#' && (i == 0 || line[i - 1].isWhitespace())) {
                 return line.substring(0, i)
+            }
         }
         return line
     }

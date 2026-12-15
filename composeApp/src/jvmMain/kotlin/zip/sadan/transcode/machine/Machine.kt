@@ -16,7 +16,9 @@ sealed interface Machine {
 
     @Serializable
     @SerialName("remote")
-    data class Remote(val alias: String) : Machine {
+    data class Remote(
+        val alias: String,
+    ) : Machine {
         override val id
             get() = "ssh:$alias"
     }

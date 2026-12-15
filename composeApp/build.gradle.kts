@@ -4,10 +4,12 @@ plugins {
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.composeHotReload)
     alias(libs.plugins.kotlinSerialization)
-    alias(libs.plugins.ktfmt)
+    alias(libs.plugins.ktlint)
 }
 
-ktfmt { kotlinLangStyle() }
+ktlint { version.set(libs.versions.ktlint.cli) }
+
+dependencies { ktlintRuleset(libs.compose.rules.ktlint) }
 
 kotlin {
     jvmToolchain(21)

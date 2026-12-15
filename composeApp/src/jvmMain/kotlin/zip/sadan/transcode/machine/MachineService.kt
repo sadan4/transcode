@@ -1,10 +1,6 @@
 package zip.sadan.transcode.machine
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.nio.file.Path
-import kotlin.io.path.Path
-import kotlin.io.path.exists
-import kotlin.io.path.readText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +14,10 @@ import zip.sadan.transcode.store.MachineSettings
 import zip.sadan.transcode.store.OsOverride
 import zip.sadan.transcode.store.Settings
 import zip.sadan.transcode.store.SettingsStore
+import java.nio.file.Path
+import kotlin.io.path.Path
+import kotlin.io.path.exists
+import kotlin.io.path.readText
 
 private val logger = KotlinLogging.logger {}
 
@@ -76,8 +76,9 @@ class MachineService(
     fun connect(machine: Machine) {
         var started = false
         statusState.update { m ->
-            if (m[machine.id] == MachineStatus.Connecting) m
-            else {
+            if (m[machine.id] == MachineStatus.Connecting) {
+                m
+            } else {
                 started = true
                 m + (machine.id to MachineStatus.Connecting)
             }
@@ -97,34 +98,53 @@ class MachineService(
         }
     }
 
-    private fun rememberOs(machine: Machine, os: RemoteOs) {
+    private fun rememberOs(
+        machine: Machine,
+        os: RemoteOs,
+    ) {
         settings.update { s ->
             val next = s.machineSettings(machine).copy(detectedOs = os)
             s.copy(
                 machines =
-                    if (s.machines.any { it.machine == machine })
+                    if (s.machines.any { it.machine == machine }) {
                         s.machines.map { if (it.machine == machine) next else it }
-                    else s.machines + next,
+                    } else {
+                        s.machines + next
+                    },
             )
         }
     }
 
-    private class Probe(val status: MachineStatus, val exitCode: Int?)
+    private class Probe(
+        val status: MachineStatus,
+        val exitCode: Int?,
+    )
 
-    private suspend fun probe(machine: Machine, cmd: Cmd): Probe {
+    private suspend fun probe(
+        machine: Machine,
+        cmd: Cmd,
+    ): Probe {
         val r = runnerFor(machine).run(cmd)
         return Probe(
-            if (r.ok) MachineStatus.Online(Capabilities.parse(r.stdout))
-            else MachineStatus.Offline(r.stderr.trim().ifEmpty { "exit ${r.exitCode}" }),
+            if (r.ok) {
+                MachineStatus.Online(Capabilities.parse(r.stdout))
+            } else {
+                MachineStatus.Offline(r.stderr.trim().ifEmpty { "exit ${r.exitCode}" })
+            },
             r.exitCode,
         )
     }
 
-    private suspend fun probeWindows(machine: Machine, ms: MachineSettings): MachineStatus {
+    private suspend fun probeWindows(
+        machine: Machine,
+        ms: MachineSettings,
+    ): MachineStatus {
         val st = probe(machine, WindowsCommands.capabilityProbe(ms)).status
-        return if (st is MachineStatus.Online && st.caps.os != RemoteOs.Windows)
+        return if (st is MachineStatus.Online && st.caps.os != RemoteOs.Windows) {
             MachineStatus.Offline("the PowerShell capability check did not report Windows")
-        else st
+        } else {
+            st
+        }
     }
 
     /**
@@ -133,37 +153,60 @@ class MachineService(
      * answered by a Windows port of sh (Git for Windows, MSYS2, Cygwin), gets the PowerShell check
      * too. The local machine is always POSIX. Records the OS found in the registry.
      */
-    private suspend fun detect(machine: Machine, ms: MachineSettings): MachineStatus {
+    private suspend fun detect(
+        machine: Machine,
+        ms: MachineSettings,
+    ): MachineStatus {
         val remote = machine is Machine.Remote
         val status =
-            if (remote && ms.os == OsOverride.Windows) probeWindows(machine, ms)
-            else {
+            if (remote && ms.os == OsOverride.Windows) {
+                probeWindows(machine, ms)
+            } else {
                 val posix = probe(machine, PosixCommands.capabilityProbe(ms))
                 val st = posix.status
                 when {
-                    !remote || ms.os == OsOverride.Posix -> st
-                    st is MachineStatus.Online ->
+                    !remote || ms.os == OsOverride.Posix -> {
+                        st
+                    }
+
+                    st is MachineStatus.Online -> {
                         when {
-                            WINDOWS_SH.containsMatchIn(st.caps.uname.orEmpty()) ->
+                            WINDOWS_SH.containsMatchIn(st.caps.uname.orEmpty()) -> {
                                 probeWindows(machine, ms)
+                            }
+
                             // No UNAME line: the script was cut short, as `cmd.exe` does when it
                             // hands a multi-line script to Git's sh.exe. Every real POSIX machine
                             // reports one, but keep the answer if PowerShell is not there either.
-                            st.caps.uname == null ->
+                            st.caps.uname == null -> {
                                 probeWindows(machine, ms).takeIf { it is MachineStatus.Online }
                                     ?: st
-                            else -> st
+                            }
+
+                            else -> {
+                                st
+                            }
                         }
-                    posix.exitCode == SSH_FAILURE -> st
-                    else ->
+                    }
+
+                    posix.exitCode == SSH_FAILURE -> {
+                        st
+                    }
+
+                    else -> {
                         when (val w = probeWindows(machine, ms)) {
-                            is MachineStatus.Online -> w
-                            else ->
+                            is MachineStatus.Online -> {
+                                w
+                            }
+
+                            else -> {
                                 MachineStatus.Offline(
                                     "${(st as MachineStatus.Offline).error}; " +
                                         "PowerShell: ${(w as MachineStatus.Offline).error}",
                                 )
+                            }
                         }
+                    }
                 }
             }
         if (status is MachineStatus.Online) {
@@ -174,8 +217,7 @@ class MachineService(
         return status
     }
 
-    fun capabilities(machine: Machine): Capabilities? =
-        (statusState.value[machine.id] as? MachineStatus.Online)?.caps
+    fun capabilities(machine: Machine): Capabilities? = (statusState.value[machine.id] as? MachineStatus.Online)?.caps
 
     private companion object {
         const val SSH_FAILURE = 255

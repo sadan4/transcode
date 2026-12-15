@@ -1,7 +1,5 @@
 package zip.sadan.transcode.review
 
-import java.io.File
-import java.nio.file.Path
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import zip.sadan.transcode.fs.PosixPath
@@ -11,6 +9,8 @@ import zip.sadan.transcode.machine.AppPaths
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
+import java.io.File
+import java.nio.file.Path
 
 class Player(
     private val registry: MachineRegistry,
@@ -43,13 +43,23 @@ class Player(
     /** Plays the kept local copy of a remote source when there is one, else the source itself. */
     suspend fun playOriginal(job: Job) = playPreferring(job.reviewInput, job.source)
 
-    private suspend fun playPreferring(localCopy: String?, fallback: Location) {
+    private suspend fun playPreferring(
+        localCopy: String?,
+        fallback: Location,
+    ) {
         val local = localCopy?.takeIf { withContext(Dispatchers.IO) { File(it).isFile } }
-        if (local == null) play(fallback)
-        else withContext(Dispatchers.IO) { launch(listOf("vlc", local)) }
+        if (local == null) {
+            play(fallback)
+        } else {
+            withContext(Dispatchers.IO) { launch(listOf("vlc", local)) }
+        }
     }
 
-    suspend fun downloadAndPlay(jobId: String, location: Location, onProgress: (Double?) -> Unit) {
+    suspend fun downloadAndPlay(
+        jobId: String,
+        location: Location,
+        onProgress: (Double?) -> Unit,
+    ) {
         val dest = cacheDir(jobId).resolve(PosixPath.name(location.path))
         transfer.copy(
             jobId,
@@ -64,6 +74,5 @@ class Player(
         cacheDir(jobId).toFile().deleteRecursively()
     }
 
-    private fun cacheDir(jobId: String): Path =
-        AppPaths.localCacheDir.resolve("review").resolve(jobId)
+    private fun cacheDir(jobId: String): Path = AppPaths.localCacheDir.resolve("review").resolve(jobId)
 }

@@ -2,12 +2,12 @@ package zip.sadan.transcode.store
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
-import java.nio.file.Files
-import kotlin.io.path.exists
-import kotlin.io.path.writeText
 import zip.sadan.transcode.Preset
 import zip.sadan.transcode.job.QueueGroup
 import zip.sadan.transcode.machine.Machine
+import java.nio.file.Files
+import kotlin.io.path.exists
+import kotlin.io.path.writeText
 
 class SettingsSpec :
     FunSpec({
@@ -47,7 +47,10 @@ class SettingsSpec :
             SettingsStore(file).update {
                 it.copy(machines = listOf(MachineSettings(Machine.Local, maxTransfers = 3)))
             }
-            SettingsStore(file).settings.value.machineSettings(Machine.Local).maxTransfers shouldBe
+            SettingsStore(file)
+                .settings.value
+                .machineSettings(Machine.Local)
+                .maxTransfers shouldBe
                 3
         }
         test("default worker and startup machine round trip") {

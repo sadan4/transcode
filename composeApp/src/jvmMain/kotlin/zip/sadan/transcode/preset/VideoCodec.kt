@@ -20,12 +20,14 @@ enum class VideoCodec(
     AV1_SVT("libsvtav1", "AV1 (SVT-AV1)", 0..63, (0..13).map(Int::toString), 30, "6", BitDepth.TEN),
     HEVC_X265("libx265", "H.265 / HEVC (x265)", 0..51, X26X_SPEEDS, 22, "medium", BitDepth.SOURCE),
     H264_X264("libx264", "H.264 / AVC (x264)", 0..51, X26X_SPEEDS, 20, "slow", BitDepth.SOURCE),
-    VP9("libvpx-vp9", "VP9 (libvpx)", 0..63, (0..5).map(Int::toString), 32, "2", BitDepth.SOURCE);
+    VP9("libvpx-vp9", "VP9 (libvpx)", 0..63, (0..5).map(Int::toString), 32, "2", BitDepth.SOURCE),
+    ;
 
     companion object {
-        fun ofEncoder(encoder: String): VideoCodec? = entries.firstOrNull {
-            (it.encoder ?: "copy") == encoder
-        }
+        fun ofEncoder(encoder: String): VideoCodec? =
+            entries.firstOrNull {
+                (it.encoder ?: "copy") == encoder
+            }
     }
 }
 

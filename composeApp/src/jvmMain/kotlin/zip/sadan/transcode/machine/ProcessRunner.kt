@@ -22,18 +22,19 @@ internal fun startProcess(cmd: Cmd): RunningProcess {
     return running
 }
 
-internal suspend fun runToCompletion(cmd: Cmd): CommandResult = coroutineScope {
-    val running = startProcess(cmd)
-    running.closeStdin()
-    val process = running.process
-    val out = async(Dispatchers.IO) { process.inputStream.bufferedReader().use { it.readText() } }
-    val err = async(Dispatchers.IO) { process.errorStream.bufferedReader().use { it.readText() } }
-    try {
-        val stdout = out.await()
-        val stderr = err.await()
-        CommandResult(process.onExit().await().exitValue(), stdout, stderr)
-    } catch (e: CancellationException) {
-        running.kill()
-        throw e
+internal suspend fun runToCompletion(cmd: Cmd): CommandResult =
+    coroutineScope {
+        val running = startProcess(cmd)
+        running.closeStdin()
+        val process = running.process
+        val out = async(Dispatchers.IO) { process.inputStream.bufferedReader().use { it.readText() } }
+        val err = async(Dispatchers.IO) { process.errorStream.bufferedReader().use { it.readText() } }
+        try {
+            val stdout = out.await()
+            val stderr = err.await()
+            CommandResult(process.onExit().await().exitValue(), stdout, stderr)
+        } catch (e: CancellationException) {
+            running.kill()
+            throw e
+        }
     }
-}

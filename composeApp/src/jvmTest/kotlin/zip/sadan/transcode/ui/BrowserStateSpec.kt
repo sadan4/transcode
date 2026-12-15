@@ -11,11 +11,15 @@ import zip.sadan.transcode.fs.FileEntry
 import zip.sadan.transcode.fs.FileLister
 import zip.sadan.transcode.machine.Machine
 
-private class FakeLister(private val tree: Map<String, List<FileEntry>>) : FileLister {
-    override suspend fun list(dir: String): List<FileEntry> =
-        tree[dir] ?: throw java.io.IOException("no such dir: $dir")
+private class FakeLister(
+    private val tree: Map<String, List<FileEntry>>,
+) : FileLister {
+    override suspend fun list(dir: String): List<FileEntry> = tree[dir] ?: throw java.io.IOException("no such dir: $dir")
 
-    override suspend fun listRecursive(dir: String, extensions: Set<String>): List<FileEntry> =
+    override suspend fun listRecursive(
+        dir: String,
+        extensions: Set<String>,
+    ): List<FileEntry> =
         tree
             .filterKeys { it == dir || it.startsWith("$dir/") }
             .values
@@ -36,10 +40,17 @@ private class FakeLister(private val tree: Map<String, List<FileEntry>>) : FileL
     }
 }
 
-private fun file(dir: String, name: String, size: Long = 10, mtime: Long = 0) =
-    FileEntry(name, "$dir/$name", false, size, mtime)
+private fun file(
+    dir: String,
+    name: String,
+    size: Long = 10,
+    mtime: Long = 0,
+) = FileEntry(name, "$dir/$name", false, size, mtime)
 
-private fun dirEntry(dir: String, name: String) = FileEntry(name, "$dir/$name", true, 0, 0)
+private fun dirEntry(
+    dir: String,
+    name: String,
+) = FileEntry(name, "$dir/$name", true, 0, 0)
 
 private val tree =
     mapOf(
@@ -137,8 +148,7 @@ class BrowserStateSpec :
         test("a folder whose size fails sorts last in either direction") {
             val lister =
                 object : FileLister by FakeLister(sortTree) {
-                    override suspend fun dirSize(dir: String): Long =
-                        if (dir == "/s/big") throw java.io.IOException("denied") else 5
+                    override suspend fun dirSize(dir: String): Long = if (dir == "/s/big") throw java.io.IOException("denied") else 5
                 }
             val s =
                 BrowserState(
@@ -149,16 +159,22 @@ class BrowserStateSpec :
                 )
             s.sortBy(BrowserState.SortKey.Size)
             s.dirSizes.value shouldBe mapOf("/s/big" to null, "/s/small" to 5L)
-            s.entries.value.last().name shouldBe "big"
+            s.entries.value
+                .last()
+                .name shouldBe "big"
             s.sortBy(BrowserState.SortKey.Size)
-            s.entries.value.last().name shouldBe "big"
+            s.entries.value
+                .last()
+                .name shouldBe "big"
             s.error.value shouldBe null
         }
 
         test("sorting by modified puts newest first") {
             val s = sortState()
             s.sortBy(BrowserState.SortKey.Modified)
-            s.entries.value.filter { !it.isDir }.map { it.name } shouldContainExactly
+            s.entries.value
+                .filter { !it.isDir }
+                .map { it.name } shouldContainExactly
                 listOf("huge.mkv", "tiny.mkv", "mid.mkv")
         }
 
@@ -483,8 +499,7 @@ class BrowserStateSpec :
                         extensions: Set<String>,
                     ): List<FileEntry> = throw java.io.IOException("ssh down")
 
-                    override suspend fun dirSize(dir: String): Long =
-                        throw java.io.IOException("ssh down")
+                    override suspend fun dirSize(dir: String): Long = throw java.io.IOException("ssh down")
                 }
             val s =
                 BrowserState(

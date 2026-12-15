@@ -20,8 +20,22 @@ class TranscodeFormSpec :
     FunSpec({
         val source = Machine.Remote("src")
         val worker = Machine.Remote("w")
-        fun caps(vararg enc: String) = Capabilities("/home/u", true, true, true, true, enc.toSet())
-        fun entry(name: String, size: Long) = FileEntry(name, "/media/$name", false, size, 0)
+
+        fun caps(vararg enc: String) =
+            Capabilities(
+                "/home/u",
+                ffmpeg = true,
+                ffprobe = true,
+                rsync = true,
+                gnuFind = true,
+                encoders = enc.toSet(),
+            )
+
+        fun entry(
+            name: String,
+            size: Long,
+        ) = FileEntry(name, "/media/$name", false, size, 0)
+
         fun form() =
             TranscodeForm(
                 source,
@@ -208,15 +222,17 @@ class TranscodeFormSpec :
             shouldThrow<IllegalStateException> { f.toJobs(0) }
         }
 
-        fun probe(video: String, sub: String) =
-            ProbeResult(
-                ProbeFormat(),
-                listOf(
-                    ProbeStream(0, codecType = "video", codecName = video),
-                    ProbeStream(1, codecType = "subtitle", codecName = sub),
-                ),
-                "{}",
-            )
+        fun probe(
+            video: String,
+            sub: String,
+        ) = ProbeResult(
+            ProbeFormat(),
+            listOf(
+                ProbeStream(0, codecType = "video", codecName = video),
+                ProbeStream(1, codecType = "subtitle", codecName = sub),
+            ),
+            "{}",
+        )
 
         test("expectations judge each file against its own output container") {
             val f = form()

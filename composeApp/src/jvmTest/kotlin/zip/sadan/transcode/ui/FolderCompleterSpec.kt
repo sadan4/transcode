@@ -24,8 +24,10 @@ class FolderCompleterSpec :
                     return tree[dir] ?: throw java.io.IOException("no such dir: $dir")
                 }
 
-                override suspend fun listRecursive(dir: String, extensions: Set<String>) =
-                    emptyList<FileEntry>()
+                override suspend fun listRecursive(
+                    dir: String,
+                    extensions: Set<String>,
+                ) = emptyList<FileEntry>()
 
                 override suspend fun dirSize(dir: String) = 0L
             }
@@ -54,8 +56,10 @@ class FolderCompleterSpec :
                         return listOf(FileEntry("Users", "C:/Users", true, 0, 0))
                     }
 
-                    override suspend fun listRecursive(dir: String, extensions: Set<String>) =
-                        emptyList<FileEntry>()
+                    override suspend fun listRecursive(
+                        dir: String,
+                        extensions: Set<String>,
+                    ) = emptyList<FileEntry>()
 
                     override suspend fun dirSize(dir: String) = 0L
                 }
@@ -68,11 +72,16 @@ class FolderCompleterSpec :
             val drives =
                 object : FileLister {
                     override suspend fun list(dir: String): List<FileEntry> =
-                        if (dir == "/") listOf(FileEntry("C:", "C:/", true, 0, 0))
-                        else throw java.io.IOException("no such dir: $dir")
+                        if (dir == "/") {
+                            listOf(FileEntry("C:", "C:/", true, 0, 0))
+                        } else {
+                            throw java.io.IOException("no such dir: $dir")
+                        }
 
-                    override suspend fun listRecursive(dir: String, extensions: Set<String>) =
-                        emptyList<FileEntry>()
+                    override suspend fun listRecursive(
+                        dir: String,
+                        extensions: Set<String>,
+                    ) = emptyList<FileEntry>()
 
                     override suspend fun dirSize(dir: String) = 0L
                 }

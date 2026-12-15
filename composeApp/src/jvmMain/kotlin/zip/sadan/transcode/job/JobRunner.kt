@@ -1,7 +1,6 @@
 package zip.sadan.transcode.job
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -21,6 +20,8 @@ import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.probe.Ffprobe
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
+import java.io.File
+import kotlin.time.Duration.Companion.milliseconds
 
 private val logger = KotlinLogging.logger {}
 
@@ -40,7 +41,10 @@ class JobRunner(
     private val store: JobStore,
     private val capabilities: (Machine) -> Capabilities?,
     private val hopDirFor: (jobId: String) -> String = {
-        AppPaths.localCacheDir.resolve("hop").resolve(it).toString()
+        AppPaths.localCacheDir
+            .resolve("hop")
+            .resolve(it)
+            .toString()
     },
     private val runnerFor: (Machine) -> CommandRunner = registry::runner,
     private val ffprobe: Ffprobe = Ffprobe(registry, settings),
@@ -60,7 +64,6 @@ class JobRunner(
      */
     private val perf: PerfRecorder = PerfRecorder.None,
 ) : JobExecutor {
-
     /** Monotonic clock for copy rates; replaceable in tests. */
     internal var monoMs: () -> Long = { System.nanoTime() / 1_000_000 }
 
@@ -78,30 +81,44 @@ class JobRunner(
         }
 
     /** Ends the pipeline with `Failed(message)`. */
-    private class Failure(message: String, val log: List<String> = emptyList()) : Exception(message)
+    private class Failure(
+        message: String,
+        val log: List<String> = emptyList(),
+    ) : Exception(message)
 
     /** A check on a machine gave no usable answer (e.g. `test -e` exited neither 0 nor 1). */
-    private class CheckFailed(message: String) : Exception(message)
+    private class CheckFailed(
+        message: String,
+    ) : Exception(message)
 
     /** The machine could not be reached (runner threw, or ssh exited 255). */
-    private class Unreachable(val machine: Machine, detail: String) :
-        Exception("${label(machine)} unreachable: $detail")
+    private class Unreachable(
+        val machine: Machine,
+        detail: String,
+    ) : Exception("${label(machine)} unreachable: $detail")
 
     /**
      * Stage-out cannot finish until something outside the app changes (e.g. the user moves a file
      * away): keep the encode at once, with [message] as the job's error, rather than retrying
      * within this run.
      */
-    private class Blocked(message: String) : Exception(message)
+    private class Blocked(
+        message: String,
+    ) : Exception(message)
 
     /**
      * Launch failed and the worker could not be cleaned up: the job ends Failed with
      * cleanupPending, nothing deleted.
      */
-    private class LaunchAbandoned(message: String, val pid: Long?) : Exception(message)
+    private class LaunchAbandoned(
+        message: String,
+        val pid: Long?,
+    ) : Exception(message)
 
     /** The latest persisted version of the job, read by the cancellation and failure handlers. */
-    private inner class Tracker(var job: Job) {
+    private inner class Tracker(
+        var job: Job,
+    ) {
         fun save(next: Job): Job {
             store.upsert(next)
             job = next
@@ -127,19 +144,25 @@ class JobRunner(
                     prepare(t, onProgress)
                     t.save(t.job.copy(state = JobState.Staged))
                 }
+
                 Phase.Encode -> {
                     when (job.state) {
-                        JobState.Encoding -> Unit // re-attach
+                        JobState.Encoding -> {
+                            Unit // re-attach
+                        }
+
                         JobState.Staged -> {
                             val staged =
                                 stagedInput(
                                     job.workerJobDir ?: throw Failure("no worker job dir"),
                                     job,
                                 )!!
-                            if (!exists(job.worker, staged))
+                            if (!exists(job.worker, staged)) {
                                 throw Failure("staged input missing: $staged")
+                            }
                             launch(t, staged)
                         }
+
                         else -> {
                             prepare(t, onProgress)
                             launch(t, job.source.path)
@@ -148,7 +171,10 @@ class JobRunner(
                     poll(t, onProgress)
                     t.save(t.job.copy(state = JobState.Encoded, encodeEndedAt = now()))
                 }
-                Phase.StageOut -> stageOut(t, onProgress)
+
+                Phase.StageOut -> {
+                    stageOut(t, onProgress)
+                }
             }
         } catch (e: CancellationException) {
             withContext(NonCancellable) { onCancelled(t, userCancelled()) }
@@ -169,10 +195,17 @@ class JobRunner(
         } catch (e: Exception) {
             logger.warn(e) { "job ${t.job.id} (${t.job.source}) failed after encoded=$encoded" }
             when {
-                encoded ->
+                encoded -> {
                     keepForRetry(t, "stage out failed (encode kept, will retry): ${e.message ?: e}")
-                e is Failure -> fail(t, e.message.orEmpty(), e.log)
-                else -> fail(t, e.message ?: e.toString(), emptyList())
+                }
+
+                e is Failure -> {
+                    fail(t, e.message.orEmpty(), e.log)
+                }
+
+                else -> {
+                    fail(t, e.message ?: e.toString(), emptyList())
+                }
             }
         }
     }
@@ -181,14 +214,22 @@ class JobRunner(
      * Job dir, probe, and (when the source is on another machine) the copy to the worker. Leaves it
      * StagingIn.
      */
-    private suspend fun prepare(t: Tracker, onProgress: (JobProgress) -> Unit) {
+    private suspend fun prepare(
+        t: Tracker,
+        onProgress: (JobProgress) -> Unit,
+    ) {
         val job = t.job
         require(job.id.isNotBlank() && '/' !in job.id && job.id != "." && job.id != "..") {
             "invalid job id: ${job.id}"
         }
         val worker = job.worker
         val caps = capabilities(worker) ?: throw Failure("${label(worker)} offline")
-        val tempDir = caps.resolve(settings.settings.value.machineSettings(worker).tempDir)
+        val tempDir =
+            caps.resolve(
+                settings.settings.value
+                    .machineSettings(worker)
+                    .tempDir,
+            )
         val jobDir = PosixPath.join(tempDir, job.id)
         val usesHop =
             job.source.machine != worker &&
@@ -264,8 +305,9 @@ class JobRunner(
                 }
             }
             val elapsed = monoMs() - start
-            if (bytes > 0 && elapsed >= SAMPLE_MIN_MS)
+            if (bytes > 0 && elapsed >= SAMPLE_MIN_MS) {
                 perf.transfer(from.machine, to.machine, bytes * 1000.0 / elapsed)
+            }
         } finally {
             perf.live(key, from.machine, to.machine, null)
         }
@@ -275,7 +317,10 @@ class JobRunner(
      * ffmpeg's final speed is encoded time / wall time since it started, so it holds across
      * re-attaches too.
      */
-    private fun recordEncode(job: Job, speed: Double?) {
+    private fun recordEncode(
+        job: Job,
+        speed: Double?,
+    ) {
         if (speed == null || !(speed > 0.0)) return
         val w = job.inputWidth
         val h = job.inputHeight
@@ -288,7 +333,10 @@ class JobRunner(
     }
 
     /** Size of [path] on [machine]; null when it can't be read. */
-    private suspend fun sizeOf(machine: Machine, path: String): Long? =
+    private suspend fun sizeOf(
+        machine: Machine,
+        path: String,
+    ): Long? =
         try {
             val r = runOn(machine, cmds(machine).fileSize(path))
             if (r.ok) r.stdout.trim().toLongOrNull() else null
@@ -300,14 +348,20 @@ class JobRunner(
         }
 
     /** Starts ffmpeg on [input]: leaves the job in Encoding with its pid persisted. */
-    private suspend fun launch(t: Tracker, input: String) {
+    private suspend fun launch(
+        t: Tracker,
+        input: String,
+    ) {
         val job = t.job
         val worker = job.worker
         val jobDir = job.workerJobDir ?: throw Failure("no worker job dir")
         t.save(job.copy(state = JobState.Encoding, encodeStartedAt = now(), encodeEndedAt = null))
         val argv =
             EncodeScripts.ffmpegArgv(
-                ffmpeg = settings.settings.value.machineSettings(worker).ffmpeg,
+                ffmpeg =
+                    settings.settings.value
+                        .machineSettings(worker)
+                        .ffmpeg,
                 input = input,
                 args = job.encodeArgs ?: job.preset.args,
                 output = workerOutput(jobDir, job),
@@ -323,7 +377,11 @@ class JobRunner(
                     abortLaunch(worker, jobDir, e.message.orEmpty())
                 }
             val pid =
-                PID.find(r.stdout)?.groupValues?.get(1)?.toLongOrNull()
+                PID
+                    .find(r.stdout)
+                    ?.groupValues
+                    ?.get(1)
+                    ?.toLongOrNull()
                     ?: abortLaunch(worker, jobDir, r.stderr.trim().ifEmpty { "exit ${r.exitCode}" })
             t.save(t.job.copy(encodePid = pid))
         }
@@ -336,7 +394,11 @@ class JobRunner(
      * worker can't be reached the job dir is left alone and the job ends cleanupPending (with the
      * pid, when known), so a later [cleanupInterrupted] finishes the job.
      */
-    private suspend fun abortLaunch(worker: Machine, jobDir: String, detail: String): Nothing {
+    private suspend fun abortLaunch(
+        worker: Machine,
+        jobDir: String,
+        detail: String,
+    ): Nothing {
         val message = "could not start ffmpeg: $detail"
         var pid: Long? = null
         try {
@@ -349,13 +411,19 @@ class JobRunner(
     }
 
     /** The pid the encode wrapper wrote into [jobDir], or null when there is none. */
-    private suspend fun readPidFile(worker: Machine, jobDir: String): Long? {
+    private suspend fun readPidFile(
+        worker: Machine,
+        jobDir: String,
+    ): Long? {
         val r = runOn(worker, cmds(worker).readText(PosixPath.join(jobDir, "ffmpeg.pid")))
         return if (r.ok) r.stdout.trim().toLongOrNull() else null
     }
 
     /** Polls until ffmpeg exits 0; throws [Failure] for a non-zero exit or a vanished process. */
-    private suspend fun poll(t: Tracker, onProgress: (JobProgress) -> Unit) {
+    private suspend fun poll(
+        t: Tracker,
+        onProgress: (JobProgress) -> Unit,
+    ) {
         val job = t.job
         val jobDir = job.workerJobDir ?: throw Failure("no worker job dir to re-attach to")
         val pid = job.encodePid ?: throw Failure("no encode pid to re-attach to")
@@ -377,7 +445,7 @@ class JobRunner(
             if (status == null) {
                 onProgress(last.copy(reconnecting = true))
                 backoff = (backoff * 2).coerceAtMost(maxBackoffMs)
-                delay(backoff)
+                delay(backoff.milliseconds)
                 continue
             }
             backoff = pollIntervalMs
@@ -395,16 +463,24 @@ class JobRunner(
             if (status.stderrLines != t.job.log) t.save(t.job.withLog(status.stderrLines))
             onProgress(last)
             when (status) {
-                is EncodeStatus.Running -> delay(pollIntervalMs)
-                is EncodeStatus.Exited ->
-                    if (status.code == 0) return recordEncode(t.job, last.speed)
-                    else
+                is EncodeStatus.Running -> {
+                    delay(pollIntervalMs.milliseconds)
+                }
+
+                is EncodeStatus.Exited -> {
+                    if (status.code == 0) {
+                        return recordEncode(t.job, last.speed)
+                    } else {
                         throw Failure(
                             "ffmpeg exited ${status.code}",
                             stderrTail(job.worker, jobDir),
                         )
-                is EncodeStatus.Gone ->
+                    }
+                }
+
+                is EncodeStatus.Gone -> {
                     throw Failure("encode process disappeared (worker rebooted?)")
+                }
             }
         }
     }
@@ -418,7 +494,10 @@ class JobRunner(
      * or at once for [Blocked], the job is persisted as `Encoded` (with its pid and an error) and
      * returned, so a later [execute] stages out again.
      */
-    private suspend fun stageOut(t: Tracker, onProgress: (JobProgress) -> Unit): Job {
+    private suspend fun stageOut(
+        t: Tracker,
+        onProgress: (JobProgress) -> Unit,
+    ): Job {
         val job = t.job
         val partial = partialPath(job.output.path)
         t.save(job.copy(state = JobState.StagingOut, partialOutput = partial))
@@ -437,13 +516,14 @@ class JobRunner(
                 logger.warn(e) {
                     "job ${t.job.id}: stage out attempt $attempt of $STAGE_OUT_ATTEMPTS failed"
                 }
-                if (attempt >= STAGE_OUT_ATTEMPTS)
+                if (attempt >= STAGE_OUT_ATTEMPTS) {
                     return keepForRetry(
                         t,
                         "stage out failed (encode kept, will retry): ${e.message ?: e}",
                     )
+                }
                 onProgress(phase(JobState.StagingOut).copy(reconnecting = true))
-                delay(backoff)
+                delay(backoff.milliseconds)
                 backoff = (backoff * 2).coerceAtMost(maxBackoffMs)
                 attempt++
             }
@@ -461,16 +541,18 @@ class JobRunner(
         if (job.finalMoveStarted) {
             // An earlier attempt (or run) issued the final mv: a vanished partial means it went
             // through.
-            if (!exists(source, partial) && exists(source, final))
+            if (!exists(source, partial) && exists(source, final)) {
                 return withContext(NonCancellable) { finishMoved(t) }
+            }
             t.save(t.job.copy(finalMoveStarted = false))
         }
         if (exists(source, final)) throw Blocked(outputExists(final))
         removePartial(source, partial)
         val out = Location(job.worker, workerOutput(job.workerJobDir!!, job))
         val outSize = sizeOf(job.worker, out.path)
-        if (outSize != null && job.inputSize > 0)
+        if (outSize != null && job.inputSize > 0) {
             perf.outRatio(job.preset.name, outSize.toDouble() / job.inputSize)
+        }
         if (job.needsCopy) {
             measuredCopy(job.id, out, Location(source, partial), outSize ?: 0) {
                 onProgress(phase(JobState.StagingOut, it))
@@ -494,13 +576,16 @@ class JobRunner(
                 t.save(t.job.copy(finalMoveStarted = false))
                 removePartial(source, partial)
                 throw Blocked(
-                    if (exists(source, final)) outputExists(final)
-                    else
-                        "final move failed: ${mv.stderr.trim().ifEmpty { "exit ${mv.exitCode}" }} — retrying automatically",
+                    if (exists(source, final)) {
+                        outputExists(final)
+                    } else {
+                        "final move failed: ${mv.stderr.trim().ifEmpty { "exit ${mv.exitCode}" }} — retrying automatically"
+                    },
                 )
             }
-            if (!exists(source, final))
+            if (!exists(source, final)) {
                 throw CheckFailed("move failed: ${mv.stderr.trim().ifEmpty { "output missing" }}")
+            }
             finishMoved(t)
         }
     }
@@ -539,7 +624,10 @@ class JobRunner(
      * run stages out again. The partial is removed unless a final mv may have taken it (then it
      * must stay as evidence).
      */
-    private suspend fun keepForRetry(t: Tracker, error: String?): Job =
+    private suspend fun keepForRetry(
+        t: Tracker,
+        error: String?,
+    ): Job =
         withContext(NonCancellable) {
             val job = t.job
             val gone =
@@ -558,14 +646,21 @@ class JobRunner(
      * `rm -f -- partial` on the source, best effort; true when it is gone. The worker output still
      * exists, so deleting the partial never loses the encode.
      */
-    private suspend fun removePartial(source: Machine, partial: String): Boolean =
+    private suspend fun removePartial(
+        source: Machine,
+        partial: String,
+    ): Boolean =
         try {
             runOn(source, cmds(source).remove(partial)).ok
         } catch (e: Unreachable) {
             false
         }
 
-    private suspend fun fail(t: Tracker, message: String, log: List<String>): Job =
+    private suspend fun fail(
+        t: Tracker,
+        message: String,
+        log: List<String>,
+    ): Job =
         withContext(NonCancellable) {
             val problem = cleanup(t.job)
             t.save(
@@ -577,13 +672,15 @@ class JobRunner(
                         encodePid = null,
                         partialOutput = if (problem == null) null else t.job.partialOutput,
                         cleanupPending = problem != null,
-                    )
-                    .withLog(log),
+                    ).withLog(log),
             )
         }
 
     /** Runs in NonCancellable. */
-    private suspend fun onCancelled(t: Tracker, userCancelled: Boolean) {
+    private suspend fun onCancelled(
+        t: Tracker,
+        userCancelled: Boolean,
+    ) {
         val job = t.job
         if (job.state == JobState.AwaitingReview || job.state.terminal) return
         if (!userCancelled) {
@@ -650,18 +747,21 @@ class JobRunner(
         withContext(NonCancellable) {
             val dir = job.workerJobDir
             val killProblem =
-                if (dir == null) null
-                else
+                if (dir == null) {
+                    null
+                } else {
                     try {
                         // No saved pid: an encode may still have started (a launch that reported
                         // failure); its wrapper wrote one.
                         val pid = job.encodePid ?: readPidFile(job.worker, dir)
-                        if (pid != null && signal(job.worker, dir, pid, "KILL"))
+                        if (pid != null && signal(job.worker, dir, pid, "KILL")) {
                             waitDead(job.worker, dir, pid, 1_000)
+                        }
                         null
                     } catch (e: Unreachable) {
                         offline(e.machine)
                     }
+                }
             val problem = killProblem ?: cleanup(job)
             // Re-read: a job the user removed meanwhile is not re-added, and a state change made
             // meanwhile (an Accept of
@@ -689,7 +789,11 @@ class JobRunner(
      * TERM, up to 5 s for it to die, then KILL. Returns a problem description if the worker is
      * unreachable.
      */
-    private suspend fun stopEncode(worker: Machine, jobDir: String, pid: Long): String? =
+    private suspend fun stopEncode(
+        worker: Machine,
+        jobDir: String,
+        pid: Long,
+    ): String? =
         try {
             if (signal(worker, jobDir, pid, "TERM") && !waitDead(worker, jobDir, pid, 5_000)) {
                 signal(worker, jobDir, pid, "KILL")
@@ -709,7 +813,7 @@ class JobRunner(
         val deadline = now() + timeoutMs
         while (signal(machine, jobDir, pid, "0")) {
             if (now() >= deadline) return false
-            delay(KILL_POLL_MS)
+            delay(KILL_POLL_MS.milliseconds)
         }
         return true
     }
@@ -718,15 +822,22 @@ class JobRunner(
      * Signals [pid] only if it is alive and its command line contains [jobDir]; true if it was
      * signalled.
      */
-    private suspend fun signal(machine: Machine, jobDir: String, pid: Long, sig: String): Boolean =
-        runOn(machine, cmds(machine).signalEncode(jobDir, pid, sig)).ok
+    private suspend fun signal(
+        machine: Machine,
+        jobDir: String,
+        pid: Long,
+        sig: String,
+    ): Boolean = runOn(machine, cmds(machine).signalEncode(jobDir, pid, sig)).ok
 
     /**
      * Removes the worker job dir (unless [keepJobDir]), the local hop dir and the partial output
      * (best effort, all attempted). Returns null when everything is gone, else a description of the
      * first problem.
      */
-    private suspend fun cleanup(job: Job, keepJobDir: Boolean = false): String? {
+    private suspend fun cleanup(
+        job: Job,
+        keepJobDir: Boolean = false,
+    ): String? {
         val problems = mutableListOf<String>()
         if (!keepJobDir) {
             job.workerJobDir?.let { dir ->
@@ -754,7 +865,10 @@ class JobRunner(
      * `rmdir` of [path]'s [OutputPlanner.TEMP_DIR], best effort: it stays while other encodes use
      * it.
      */
-    private suspend fun removeEmptyTempDir(machine: Machine, path: String) {
+    private suspend fun removeEmptyTempDir(
+        machine: Machine,
+        path: String,
+    ) {
         if (!OutputPlanner.inTempDir(path)) return
         try {
             runOn(machine, cmds(machine).removeEmptyDir(PosixPath.parent(path)))
@@ -775,14 +889,15 @@ class JobRunner(
     ): String? {
         if (
             !PosixPath.isAbsolute(path) ||
-                (requiredName != null && PosixPath.name(path) != requiredName)
-        )
+            (requiredName != null && PosixPath.name(path) != requiredName)
+        ) {
             return null
+        }
         val args = if (recursive) cmds(machine).removeTree(path) else cmds(machine).remove(path)
         return try {
             var r = runOn(machine, args)
             if (!r.ok) {
-                delay(KILL_POLL_MS)
+                delay(KILL_POLL_MS.milliseconds)
                 r = runOn(machine, args)
             }
             if (r.ok) null else "${label(machine)}: ${r.stderr.trim()}"
@@ -791,7 +906,10 @@ class JobRunner(
         }
     }
 
-    private suspend fun exists(machine: Machine, path: String): Boolean {
+    private suspend fun exists(
+        machine: Machine,
+        path: String,
+    ): Boolean {
         val r = runOn(machine, cmds(machine).exists(path))
         return when (r.exitCode) {
             0 -> true
@@ -800,13 +918,15 @@ class JobRunner(
         }
     }
 
-    private suspend fun stderrTail(worker: Machine, jobDir: String): List<String> =
+    private suspend fun stderrTail(
+        worker: Machine,
+        jobDir: String,
+    ): List<String> =
         try {
             runOn(
-                    worker,
-                    cmds(worker).tailLines(PosixPath.join(jobDir, "stderr.log"), Job.MAX_LOG_LINES),
-                )
-                .stdout
+                worker,
+                cmds(worker).tailLines(PosixPath.join(jobDir, "stderr.log"), Job.MAX_LOG_LINES),
+            ).stdout
                 .lines()
                 .dropLastWhile { it.isEmpty() }
         } catch (e: Unreachable) {
@@ -815,7 +935,10 @@ class JobRunner(
 
     private fun cmds(machine: Machine) = registry.commands(machine)
 
-    private suspend fun runOn(machine: Machine, cmd: Cmd): CommandResult {
+    private suspend fun runOn(
+        machine: Machine,
+        cmd: Cmd,
+    ): CommandResult {
         val r =
             try {
                 runnerFor(machine).run(cmd)
@@ -825,8 +948,9 @@ class JobRunner(
                 logger.debug(e) { "${machine.id} unreachable" }
                 throw Unreachable(machine, e.message ?: e.toString())
             }
-        if (machine is Machine.Remote && r.exitCode == SSH_FAILURE)
+        if (machine is Machine.Remote && r.exitCode == SSH_FAILURE) {
             throw Unreachable(machine, r.stderr.trim())
+        }
         return r
     }
 
@@ -847,26 +971,33 @@ class JobRunner(
 
         private fun offline(m: Machine) = "${label(m)} offline"
 
-        private fun outputExists(final: String) =
-            "output exists: $final — move or delete it; retrying automatically"
+        private fun outputExists(final: String) = "output exists: $final — move or delete it; retrying automatically"
 
-        private fun phase(state: JobState, fraction: Double? = null) =
-            JobProgress(state, fraction, null, null, null)
+        private fun phase(
+            state: JobState,
+            fraction: Double? = null,
+        ) = JobProgress(state, fraction, null, null, null)
 
         /** ".ext" of [path], or "" when it has none. */
-        private fun dotExt(path: String): String =
-            PosixPath.extension(path).let { if (it.isEmpty()) "" else ".$it" }
+        private fun dotExt(path: String): String = PosixPath.extension(path).let { if (it.isEmpty()) "" else ".$it" }
 
-        private fun workerOutput(jobDir: String, job: Job) =
-            PosixPath.join(jobDir, "out" + dotExt(job.output.path))
+        private fun workerOutput(
+            jobDir: String,
+            job: Job,
+        ) = PosixPath.join(jobDir, "out" + dotExt(job.output.path))
 
         /**
          * Where stage-in copies the source on the worker; null when the worker reads the source in
          * place.
          */
-        private fun stagedInput(jobDir: String, job: Job) =
-            if (job.source.machine == job.worker) null
-            else PosixPath.join(jobDir, "in" + dotExt(job.source.path))
+        private fun stagedInput(
+            jobDir: String,
+            job: Job,
+        ) = if (job.source.machine == job.worker) {
+            null
+        } else {
+            PosixPath.join(jobDir, "in" + dotExt(job.source.path))
+        }
 
         /** `<dir>/.<stem>.partial.<ext>` next to [final]. */
         fun partialPath(final: String): String {

@@ -22,9 +22,11 @@ object EncodeScripts {
         output: String,
         progressFile: String,
     ): List<String> =
-        listOf(ffmpeg, "-nostdin", "-hide_banner", "-y", "-i", input) +
-            args +
-            listOf("-progress", progressFile, "-nostats", output)
+        buildList {
+            addAll(listOf(ffmpeg, "-nostdin", "-hide_banner", "-y", "-i", input))
+            addAll(args)
+            addAll(listOf("-progress", progressFile, "-nostats", output))
+        }
 
     /**
      * Starts [argv] detached from the launching shell (and so from an ssh session): the wrapper has
@@ -33,11 +35,14 @@ object EncodeScripts {
      * (atomically, via rename). The script itself prints `PID:<n>` as soon as `ffmpeg.pid` is
      * non-empty, or fails after about 5 s.
      */
-    fun launchScript(jobDir: String, argv: List<String>): String {
+    fun launchScript(
+        jobDir: String,
+        argv: List<String>,
+    ): String {
         val wrapper =
             ShellQuote.join(argv) +
-                " 2>stderr.log & p=\$!; " +
-                "echo \"\$p\" >ffmpeg.pid; wait \"\$p\"; echo \"\$?\" >exit.code.tmp; mv -f exit.code.tmp exit.code"
+                " 2>stderr.log & p=$!; " +
+                $$"echo \"$p\" >ffmpeg.pid; wait \"$p\"; echo \"$?\" >exit.code.tmp; mv -f exit.code.tmp exit.code"
         val detach = "sh -c ${ShellQuote.quote(wrapper)} </dev/null >/dev/null 2>&1 &"
         return script(
             "cd ${ShellQuote.quote(jobDir)} || exit 1",
@@ -45,10 +50,10 @@ object EncodeScripts {
             "if command -v setsid >/dev/null 2>&1; then setsid nohup $detach else nohup $detach fi",
             "n=0",
             "while [ ! -s ffmpeg.pid ]; do",
-            "  if [ \"\$n\" -ge 50 ]; then echo 'encoder did not start' >&2; exit 1; fi",
-            "  if sleep 0.1 2>/dev/null; then n=\$((n + 1)); else sleep 1; n=\$((n + 10)); fi",
+            $$"  if [ \"$n\" -ge 50 ]; then echo 'encoder did not start' >&2; exit 1; fi",
+            "  if sleep 0.1 2>/dev/null; then n=$((n + 1)); else sleep 1; n=$((n + 10)); fi",
             "done",
-            "echo \"PID:\$(cat ffmpeg.pid)\"",
+            "echo \"PID:$(cat ffmpeg.pid)\"",
         )
     }
 
@@ -60,15 +65,18 @@ object EncodeScripts {
      * re-checks `exit.code` after 1 s, because the wrapper reaps ffmpeg just before it writes the
      * exit code.
      */
-    fun statusScript(jobDir: String, pid: Long): String {
-        val exited = "echo \"${STATUS}EXIT:\$(cat \"\$d/exit.code\")\""
+    fun statusScript(
+        jobDir: String,
+        pid: Long,
+    ): String {
+        val exited = $$"echo \"$${STATUS}EXIT:$(cat \"$d/exit.code\")\""
         return script(
             *ownedPid(jobDir, pid),
-            "if [ -f \"\$d/progress.log\" ]; then tail -n $PROGRESS_TAIL -- \"\$d/progress.log\"; echo; fi",
-            "if [ -f \"\$d/stderr.log\" ]; then tail -n ${Job.MAX_LOG_LINES} -- \"\$d/stderr.log\" | sed 's/^/$STDERR/'; fi",
-            "if [ -f \"\$d/exit.code\" ]; then $exited",
+            $$"if [ -f \"$d/progress.log\" ]; then tail -n $$PROGRESS_TAIL -- \"$d/progress.log\"; echo; fi",
+            $$"if [ -f \"$d/stderr.log\" ]; then tail -n $${Job.MAX_LOG_LINES} -- \"$d/stderr.log\" | sed 's/^/$$STDERR/'; fi",
+            $$"if [ -f \"$d/exit.code\" ]; then $$exited",
             "elif owned; then echo ${STATUS}RUNNING",
-            "else sleep 1; if [ -f \"\$d/exit.code\" ]; then $exited; else echo ${STATUS}GONE; fi",
+            $$"else sleep 1; if [ -f \"$d/exit.code\" ]; then $$exited; else echo $${STATUS}GONE; fi",
             "fi",
         )
     }
@@ -78,12 +86,16 @@ object EncodeScripts {
      * (so a pid recycled after a reboot is never signalled). Exits 0 when signalled, 1 when the pid
      * is dead or not ours. `signal = "0"` is a liveness check.
      */
-    fun signalScript(jobDir: String, pid: Long, signal: String): String {
+    fun signalScript(
+        jobDir: String,
+        pid: Long,
+        signal: String,
+    ): String {
         require(signal in SIGNALS) { "unsupported signal: $signal" }
         return script(
             *ownedPid(jobDir, pid),
             "owned || exit 1",
-            "kill ${ShellQuote.quote("-$signal")} \"\$p\" 2>/dev/null || exit 1",
+            $$"kill $${ShellQuote.quote("-$signal")} \"$p\" 2>/dev/null || exit 1",
         )
     }
 
@@ -92,17 +104,19 @@ object EncodeScripts {
      * Reads /proc/<p>/cmdline, falling back to `ps -ww -o args=` where there is no /proc. A zombie
      * has an empty cmdline and counts as not owned (it has exited).
      */
-    private fun ownedPid(jobDir: String, pid: Long) =
-        arrayOf(
-            "d=${ShellQuote.quote(jobDir)}",
-            "p=${ShellQuote.quote(pid.toString())}",
-            "owned() {",
-            "  kill -0 \"\$p\" 2>/dev/null || return 1",
-            "  if [ -r \"/proc/\$p/cmdline\" ]; then a=\$(tr '\\000' ' ' <\"/proc/\$p/cmdline\" 2>/dev/null)",
-            "  else a=\$(ps -ww -o args= -p \"\$p\" 2>/dev/null); fi",
-            "  case \"\$a\" in *\"\$d\"*) return 0 ;; *) return 1 ;; esac",
-            "}",
-        )
+    private fun ownedPid(
+        jobDir: String,
+        pid: Long,
+    ) = arrayOf(
+        "d=${ShellQuote.quote(jobDir)}",
+        "p=${ShellQuote.quote(pid.toString())}",
+        "owned() {",
+        $$"  kill -0 \"$p\" 2>/dev/null || return 1",
+        $$"  if [ -r \"/proc/$p/cmdline\" ]; then a=$(tr '\\000' ' ' <\"/proc/$p/cmdline\" 2>/dev/null)",
+        $$"  else a=$(ps -ww -o args= -p \"$p\" 2>/dev/null); fi",
+        $$"  case \"$a\" in *\"$d\"*) return 0 ;; *) return 1 ;; esac",
+        "}",
+    )
 
     /**
      * Lines joined with newlines; no trimIndent, which could rewrite whitespace inside quoted
@@ -121,19 +135,29 @@ object EncodeScripts {
             lines.lastOrNull { it.startsWith(STATUS) }?.removePrefix(STATUS)
                 ?: throw IllegalArgumentException("no status line in: ${output.takeLast(200)}")
         val stderr = lines.filter { it.startsWith(STDERR) }.map { it.removePrefix(STDERR) }
-        val progress = lines.filter {
-            it.isNotBlank() && !it.startsWith(STATUS) && !it.startsWith(STDERR)
-        }
+        val progress =
+            lines.filter {
+                it.isNotBlank() && !it.startsWith(STATUS) && !it.startsWith(STDERR)
+            }
         return when {
-            status == "RUNNING" -> EncodeStatus.Running(progress, stderr)
-            status == "GONE" -> EncodeStatus.Gone(progress, stderr)
+            status == "RUNNING" -> {
+                EncodeStatus.Running(progress, stderr)
+            }
+
+            status == "GONE" -> {
+                EncodeStatus.Gone(progress, stderr)
+            }
+
             status.startsWith("EXIT:") -> {
                 val code =
                     status.removePrefix("EXIT:").trim().toIntOrNull()
                         ?: throw IllegalArgumentException("bad exit status: $status")
                 EncodeStatus.Exited(code, progress, stderr)
             }
-            else -> throw IllegalArgumentException("unknown status: $status")
+
+            else -> {
+                throw IllegalArgumentException("unknown status: $status")
+            }
         }
     }
 }

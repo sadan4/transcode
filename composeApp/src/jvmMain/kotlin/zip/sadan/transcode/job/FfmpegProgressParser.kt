@@ -16,10 +16,22 @@ class FfmpegProgressParser {
         val key = line.substring(0, eq).trim()
         val value = line.substring(eq + 1).trim()
         when (key) {
-            "out_time_us" -> outTimeUs = value.toLongOrNull()
-            "out_time_ms" -> outTimeMsRaw = value.toLongOrNull()
-            "fps" -> fps = value.toDoubleOrNull()
-            "speed" -> speed = value.removeSuffix("x").toDoubleOrNull()
+            "out_time_us" -> {
+                outTimeUs = value.toLongOrNull()
+            }
+
+            "out_time_ms" -> {
+                outTimeMsRaw = value.toLongOrNull()
+            }
+
+            "fps" -> {
+                fps = value.toDoubleOrNull()
+            }
+
+            "speed" -> {
+                speed = value.removeSuffix("x").toDoubleOrNull()
+            }
+
             "progress" -> {
                 val progress =
                     EncodeProgress(

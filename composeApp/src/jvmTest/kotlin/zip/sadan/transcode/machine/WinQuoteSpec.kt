@@ -20,7 +20,7 @@ class WinQuoteSpec :
                     "C:/x y/out.mkv" to "\"C:/x y/out.mkv\"",
                     "ünï" to "ünï",
                 )
-            cases.forEach { (arg, quoted) ->
+            cases.forEach { [arg, quoted] ->
                 test("<$arg>") { WinQuote.quote(arg) shouldBe quoted }
             }
         }

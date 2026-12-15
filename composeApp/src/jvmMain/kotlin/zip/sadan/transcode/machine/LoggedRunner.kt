@@ -1,9 +1,9 @@
 package zip.sadan.transcode.machine
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import zip.sadan.transcode.log.Logging
+import java.util.concurrent.atomic.AtomicLong
 
 private val logger = KotlinLogging.logger {}
 
@@ -11,7 +11,9 @@ private val logger = KotlinLogging.logger {}
  * Logs every command [inner] runs: what, where, exit code, time and stderr at DEBUG; stdout at
  * TRACE. Each command gets a number so its start and end lines can be matched.
  */
-class LoggedRunner(private val inner: CommandRunner) : CommandRunner by inner {
+class LoggedRunner(
+    private val inner: CommandRunner,
+) : CommandRunner by inner {
     override suspend fun run(cmd: Cmd): CommandResult {
         val n = counter.incrementAndGet()
         logger.debug { "#$n ${machine.id} running command" }

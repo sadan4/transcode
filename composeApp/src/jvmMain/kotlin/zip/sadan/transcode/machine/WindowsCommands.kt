@@ -12,7 +12,7 @@ import zip.sadan.transcode.store.MachineSettings
  */
 object WindowsCommands : RemoteCommands {
     /** Helpers every script gets. In these templates `$` is PowerShell's; `$${…}` is Kotlin's. */
-    private val PRELUDE =
+    private const val PRELUDE =
         $$"""
         function Out-Raw([string]$s) { [Console]::Out.Write($s) }
         function Fail([string]$msg, [int]$code) { [Console]::Error.WriteLine($msg); exit $code }
@@ -129,31 +129,36 @@ object WindowsCommands : RemoteCommands {
             $p.WaitForExit()
             return $p.ExitCode
         }
-        """
-            .trimIndent()
+        """.trimIndent()
 
-    private fun ps(vararg lines: String): Cmd =
-        PowerShell.cmd(PRELUDE + "\n" + lines.joinToString("\n"))
+    private fun ps(vararg lines: String): Cmd = PowerShell.cmd(PRELUDE + "\n" + lines.joinToString("\n"))
 
     private fun lit(s: String) = PsQuote.literal(s)
 
     override fun mkdirs(dir: String) = ps($$"[void][IO.Directory]::CreateDirectory($${lit(dir)})")
 
-    override fun copy(from: String, to: String) =
-        ps($$"[IO.File]::Copy($${lit(from)}, $${lit(to)}, $true)")
+    override fun copy(
+        from: String,
+        to: String,
+    ) = ps($$"[IO.File]::Copy($${lit(from)}, $${lit(to)}, $true)")
 
     /**
      * With [overwrite], `File.Replace` swaps the target in one step; without, `File.Move` refuses
      * an existing target itself, so a file that appears after the check is never overwritten.
      */
-    override fun move(from: String, to: String, overwrite: Boolean) =
-        ps(
-            $$"$a = $${lit(from)}",
-            $$"$b = $${lit(to)}",
-            if (overwrite)
-                $$"if ([IO.File]::Exists($b)) { [IO.File]::Replace($a, $b, [NullString]::Value) } else { [IO.File]::Move($a, $b) }"
-            else $$"if (Test-Any $b) { Fail \"$b exists\" 1 }; [IO.File]::Move($a, $b)",
-        )
+    override fun move(
+        from: String,
+        to: String,
+        overwrite: Boolean,
+    ) = ps(
+        $$"$a = $${lit(from)}",
+        $$"$b = $${lit(to)}",
+        if (overwrite) {
+            $$"if ([IO.File]::Exists($b)) { [IO.File]::Replace($a, $b, [NullString]::Value) } else { [IO.File]::Move($a, $b) }"
+        } else {
+            $$"if (Test-Any $b) { Fail \"$b exists\" 1 }; [IO.File]::Move($a, $b)"
+        },
+    )
 
     override fun remove(path: String) =
         ps(
@@ -169,8 +174,7 @@ object WindowsCommands : RemoteCommands {
 
     override fun removeEmptyDir(dir: String) = ps($$"[IO.Directory]::Delete($${lit(dir)}, $false)")
 
-    override fun exists(path: String) =
-        ps($$"if (Test-Any $${lit(path)}) { exit 0 } else { exit 1 }")
+    override fun exists(path: String) = ps($$"if (Test-Any $${lit(path)}) { exit 0 } else { exit 1 }")
 
     override fun nonEmptyFile(path: String) =
         ps(
@@ -180,7 +184,10 @@ object WindowsCommands : RemoteCommands {
 
     override fun readText(path: String) = ps($$"Send-File $${lit(path)} 0")
 
-    override fun tailLines(path: String, n: Int) = ps($$"Read-Tail $${lit(path)} $$n")
+    override fun tailLines(
+        path: String,
+        n: Int,
+    ) = ps($$"Read-Tail $${lit(path)} $$n")
 
     override fun fileSize(path: String) =
         ps(
@@ -211,7 +218,10 @@ object WindowsCommands : RemoteCommands {
             $$"exit $code",
         )
 
-    override fun streamFrom(path: String, offset: Long) = ps($$"Send-File $${lit(path)} $$offset")
+    override fun streamFrom(
+        path: String,
+        offset: Long,
+    ) = ps($$"Send-File $${lit(path)} $$offset")
 
     override fun capabilityProbe(settings: MachineSettings): Cmd =
         ps(
@@ -220,7 +230,7 @@ object WindowsCommands : RemoteCommands {
             $$"$f = Has $ff",
             $$"$h = $HOME -replace '\\\\', '/'",
             $$"Out-Raw \"HOME=$h`nOS=windows`nFFMPEG=$f`nFFPROBE=$(Has $${lit(settings.ffprobe)})`n\"",
-            $$"Out-Raw \"RSYNC=0`nGNUFIND=0`nCPUS=$([Environment]::ProcessorCount)`nENCODERS`n\"",
+            "Out-Raw \"RSYNC=0`nGNUFIND=0`nCPUS=$([Environment]::ProcessorCount)`nENCODERS`n\"",
             $$"if ($f -eq 1) { $null = Invoke-Raw $ff '-hide_banner -encoders' }",
         )
 
@@ -232,43 +242,44 @@ object WindowsCommands : RemoteCommands {
      * `stderr.log`, records the encoder's pid in `ffmpeg.pid` once it has started and, when it
      * ends, its exit code in `exit.code` (each via a rename, so readers never see half a file). An
      * encoder that cannot start gets exit code 127 and the reason in `stderr.log`. Same files as
-     * the POSIX wrapper (see [EncodeScripts]).
+     * the POSIX wrapper (see [zip.sadan.transcode.job.EncodeScripts]).
      */
-    private fun wrapper(jobDir: String, argv: List<String>) =
-        listOf(
-                $$"$ErrorActionPreference = 'Stop'",
-                $$"$d = $${lit(jobDir)}",
-                $$"$w = New-Object IO.StreamWriter(($d + '/stderr.log'), $false, (New-Object System.Text.UTF8Encoding $false))",
-                $$"$w.AutoFlush = $true",
-                $$"$code = 127",
-                "try {",
-                $$"  $psi = New-Object System.Diagnostics.ProcessStartInfo",
-                $$"  $psi.FileName = $exe",
-                $$"  $psi.Arguments = $${lit(WinQuote.join(argv.drop(1)))}",
-                $$"  $psi.WorkingDirectory = $d",
-                $$"  $psi.UseShellExecute = $false",
-                $$"  $psi.CreateNoWindow = $true",
-                $$"  $psi.RedirectStandardInput = $true",
-                $$"  $psi.RedirectStandardError = $true",
-                $$"  $psi.StandardErrorEncoding = New-Object System.Text.UTF8Encoding $false",
-                $$"  $p = [System.Diagnostics.Process]::Start($psi)",
-                $$"  $p.StandardInput.Close()",
-                $$"  [IO.File]::WriteAllText($d + '/ffmpeg.pid.tmp', [string]$p.Id)",
-                $$"  [IO.File]::Move($d + '/ffmpeg.pid.tmp', $d + '/ffmpeg.pid')",
-                // Not read to EOF: a child the encoder left behind may hold the pipe open.
-                $$"  $t = $p.StandardError.ReadLineAsync()",
-                "  while (\$true) {",
-                $$"    if ($t.Wait(500)) { if ($null -eq $t.Result) { break }; $w.WriteLine($t.Result); $t = $p.StandardError.ReadLineAsync() }",
-                $$"    elseif ($p.HasExited) { break }",
-                "  }",
-                $$"  $p.WaitForExit()",
-                $$"  $code = $p.ExitCode",
-                $$"} catch { $w.WriteLine($_.ToString()) }",
-                $$"$w.Close()",
-                $$"[IO.File]::WriteAllText($d + '/exit.code.tmp', [string]$code)",
-                $$"[IO.File]::Move($d + '/exit.code.tmp', $d + '/exit.code')",
-            )
-            .joinToString("\n")
+    private fun wrapper(
+        jobDir: String,
+        argv: List<String>,
+    ) = listOf(
+        $$"$ErrorActionPreference = 'Stop'",
+        $$"$d = $${lit(jobDir)}",
+        $$"$w = New-Object IO.StreamWriter(($d + '/stderr.log'), $false, (New-Object System.Text.UTF8Encoding $false))",
+        $$"$w.AutoFlush = $true",
+        $$"$code = 127",
+        "try {",
+        $$"  $psi = New-Object System.Diagnostics.ProcessStartInfo",
+        $$"  $psi.FileName = $exe",
+        $$"  $psi.Arguments = $${lit(WinQuote.join(argv.drop(1)))}",
+        $$"  $psi.WorkingDirectory = $d",
+        $$"  $psi.UseShellExecute = $false",
+        $$"  $psi.CreateNoWindow = $true",
+        $$"  $psi.RedirectStandardInput = $true",
+        $$"  $psi.RedirectStandardError = $true",
+        $$"  $psi.StandardErrorEncoding = New-Object System.Text.UTF8Encoding $false",
+        $$"  $p = [System.Diagnostics.Process]::Start($psi)",
+        $$"  $p.StandardInput.Close()",
+        $$"  [IO.File]::WriteAllText($d + '/ffmpeg.pid.tmp', [string]$p.Id)",
+        $$"  [IO.File]::Move($d + '/ffmpeg.pid.tmp', $d + '/ffmpeg.pid')",
+        // Not read to EOF: a child the encoder left behind may hold the pipe open.
+        $$"  $t = $p.StandardError.ReadLineAsync()",
+        $$"  while ($true) {",
+        $$"    if ($t.Wait(500)) { if ($null -eq $t.Result) { break }; $w.WriteLine($t.Result); $t = $p.StandardError.ReadLineAsync() }",
+        $$"    elseif ($p.HasExited) { break }",
+        "  }",
+        $$"  $p.WaitForExit()",
+        $$"  $code = $p.ExitCode",
+        $$"} catch { $w.WriteLine($_.ToString()) }",
+        $$"$w.Close()",
+        $$"[IO.File]::WriteAllText($d + '/exit.code.tmp', [string]$code)",
+        $$"[IO.File]::Move($d + '/exit.code.tmp', $d + '/exit.code')",
+    ).joinToString("\n")
 
     /**
      * Writes `encode.ps1` into [jobDir] and starts it outside the ssh session: Windows OpenSSH
@@ -277,7 +288,10 @@ object WindowsCommands : RemoteCommands {
      * child, which outlives its parent there. Prints `PID:<n>` once `ffmpeg.pid` appears; fails
      * with the wrapper's message if the encoder could not start, or after about 15 s.
      */
-    override fun launchEncode(jobDir: String, argv: List<String>): Cmd {
+    override fun launchEncode(
+        jobDir: String,
+        argv: List<String>,
+    ): Cmd {
         val ps1 = "$jobDir/encode.ps1"
         val args =
             WinQuote.join(
@@ -300,8 +314,10 @@ object WindowsCommands : RemoteCommands {
             $$"if ($null -eq $exe) { Fail ('encoder not found: ' + $${lit(argv.first())}) 1 }",
             $$"$head = '$exe = ' + [char]39 + $exe.Replace([string][char]39, [string][char]39 + [char]39) + [char]39",
             $$"[IO.File]::WriteAllText($${lit(ps1)}, ($head + [char]10 + $${lit(wrapper(jobDir, argv))}), (New-Object System.Text.UTF8Encoding $true))",
-            $$"if ([Environment]::OSVersion.Platform -eq 'Win32NT') {",
-            $$"  $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ('powershell.exe ' + $${lit(args)}); CurrentDirectory = $d.Replace([char]47, [char]92) }",
+            "if ([Environment]::OSVersion.Platform -eq 'Win32NT') {",
+            $$"  $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ('powershell.exe ' + $${lit(
+                args,
+            )}); CurrentDirectory = $d.Replace([char]47, [char]92) }",
             $$"  if ($r.ReturnValue -ne 0) { Fail \"could not start the encode wrapper (Win32_Process.Create returned $($r.ReturnValue))\" 2 }",
             "} else {",
             $$"  $psi = New-Object System.Diagnostics.ProcessStartInfo",
@@ -317,15 +333,21 @@ object WindowsCommands : RemoteCommands {
             $$"while (-not [IO.File]::Exists($d + '/ffmpeg.pid')) {",
             $$"  if ([IO.File]::Exists($d + '/exit.code')) { Fail ('encoder did not start: ' + [IO.File]::ReadAllText($d + '/stderr.log').Trim()) 1 }",
             $$"  if ($n -ge 150) { Fail 'encoder did not start' 1 }",
-            $$"  Start-Sleep -Milliseconds 100",
+            "  Start-Sleep -Milliseconds 100",
             $$"  $n++",
             "}",
             $$"Out-Raw ('PID:' + [IO.File]::ReadAllText($d + '/ffmpeg.pid').Trim() + \"`n\")",
         )
     }
 
-    /** Same output as [EncodeScripts.statusScript]: progress tail, `E:` stderr lines, `STATUS:`. */
-    override fun encodeStatus(jobDir: String, pid: Long): Cmd =
+    /**
+     * Same output as [zip.sadan.transcode.job.EncodeScripts.statusScript]: progress tail, `E:`
+     * stderr lines, `STATUS:`.
+     */
+    override fun encodeStatus(
+        jobDir: String,
+        pid: Long,
+    ): Cmd =
         ps(
             $$"$d = $${lit(jobDir)}",
             $$"$ec = $d + '/exit.code'",
@@ -336,15 +358,19 @@ object WindowsCommands : RemoteCommands {
             "else {",
             "  Start-Sleep -Seconds 1",
             $$"  if ([IO.File]::Exists($ec)) { Out-Raw ('STATUS:EXIT:' + [IO.File]::ReadAllText($ec).Trim() + \"`n\") }",
-            $$"  else { Out-Raw \"STATUS:GONE`n\" }",
+            "  else { Out-Raw \"STATUS:GONE`n\" }",
             "}",
         )
 
     /**
-     * Like [EncodeScripts.signalScript]. Windows has no signals a console program in another
-     * session can be sent, so `TERM` stops the encode as `KILL` does.
+     * Like [zip.sadan.transcode.job.EncodeScripts.signalScript]. Windows has no signals a console
+     * program in another session can be sent, so `TERM` stops the encode as `KILL` does.
      */
-    override fun signalEncode(jobDir: String, pid: Long, signal: String): Cmd {
+    override fun signalEncode(
+        jobDir: String,
+        pid: Long,
+        signal: String,
+    ): Cmd {
         require(signal in SIGNALS) { "unsupported signal: $signal" }
         return ps(
             $$"if (-not (Test-Owned $$pid $${lit(jobDir)})) { exit 1 }",
@@ -371,21 +397,23 @@ object WindowsCommands : RemoteCommands {
      * Files below [dir] whose extension (lowercase, no dot) is in [extensions], as records with
      * `/`-separated relative paths. Linked dirs are not entered; unreadable dirs are skipped.
      */
-    fun listTree(dir: String, extensions: Set<String>) =
-        ps(
-            $$"$exts = $${PsQuote.array(extensions.sorted())}",
-            $$"$base = (Get-Dir $${lit(dir)}).FullName.TrimEnd('\\', '/').Length + 1",
-            $$"foreach ($e in Get-Tree $${lit(dir)}) {",
-            $$"  if ($exts -contains [IO.Path]::GetExtension($e.Name).TrimStart('.').ToLowerInvariant()) {",
-            $$"    Out-Entry 'f' $e.Length $e.LastWriteTimeUtc $e.FullName.Substring($base).Replace('\\', '/')",
-            "  }",
-            "}",
-        )
+    fun listTree(
+        dir: String,
+        extensions: Set<String>,
+    ) = ps(
+        $$"$exts = $${PsQuote.array(extensions.sorted())}",
+        $$"$base = (Get-Dir $${lit(dir)}).FullName.TrimEnd('\\', '/').Length + 1",
+        $$"foreach ($e in Get-Tree $${lit(dir)}) {",
+        $$"  if ($exts -contains [IO.Path]::GetExtension($e.Name).TrimStart('.').ToLowerInvariant()) {",
+        $$"    Out-Entry 'f' $e.Length $e.LastWriteTimeUtc $e.FullName.Substring($base).Replace('\\', '/')",
+        "  }",
+        "}",
+    )
 
     /** Prints the total bytes of the files below [dir], not counting links. */
     fun treeSize(dir: String) =
         ps(
-            "\$sum = [decimal]0",
+            $$"$sum = [decimal]0",
             $$"foreach ($e in Get-Tree $${lit(dir)}) { if (-not (Test-Link $e)) { $sum += $e.Length } }",
             $$"Out-Raw \"$sum`n\"",
         )

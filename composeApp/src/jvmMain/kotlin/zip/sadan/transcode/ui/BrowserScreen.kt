@@ -2,7 +2,6 @@ package zip.sadan.transcode.ui
 
 import androidx.compose.foundation.ContextMenuArea
 import androidx.compose.foundation.ContextMenuItem
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
@@ -122,14 +121,17 @@ fun BrowserScreen(
 }
 
 private val SideBySideMinWidth = 720.dp
+
 /** Path bar, sort header and bottom bar plus a few rows of files. */
 private val BrowserMinHeight = 380.dp
 private val InfoMinHeight = 180.dp
+
 /**
  * Below this the path bar's filter toggles move to their own line so the path field keeps its
  * width.
  */
 private val PathBarInlineMinWidth = 560.dp
+
 /** Below this the file list drops its Modified column so names stay readable. */
 private val ModifiedColumnMinWidth = 440.dp
 
@@ -170,16 +172,22 @@ private fun PathBar(state: BrowserState) {
 }
 
 @Composable
-private fun LabeledCheckbox(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun LabeledCheckbox(
+    label: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked, onChange)
         Text(label, maxLines = 1, softWrap = false)
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileList(state: BrowserState, modifier: Modifier) {
+private fun FileList(
+    state: BrowserState,
+    modifier: Modifier = Modifier,
+) {
     val entries by state.entries.collectAsState()
     val selected by state.selected.collectAsState()
     val focused by state.focused.collectAsState()
@@ -195,14 +203,21 @@ private fun FileList(state: BrowserState, modifier: Modifier) {
         val showModified = maxWidth >= ModifiedColumnMinWidth
         Column(Modifier.fillMaxSize()) {
             when {
-                error != null ->
+                error != null -> {
                     Text(
                         error!!,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(12.dp),
                     )
-                loading && entries.isEmpty() -> Text("Loading…", modifier = Modifier.padding(12.dp))
-                entries.isEmpty() -> Text("Empty", modifier = Modifier.padding(12.dp))
+                }
+
+                loading && entries.isEmpty() -> {
+                    Text("Loading…", modifier = Modifier.padding(12.dp))
+                }
+
+                entries.isEmpty() -> {
+                    Text("Empty", modifier = Modifier.padding(12.dp))
+                }
             }
             val listed = remember(entries, selected) { state.listedSelection() }
             SortHeader(
@@ -232,8 +247,11 @@ private fun FileList(state: BrowserState, modifier: Modifier) {
                                     isFocused = focused?.path == e.path,
                                     showModified = showModified,
                                     onToggle = {
-                                        if (shift()) state.toggleRange(e.path)
-                                        else state.toggle(e.path)
+                                        if (shift()) {
+                                            state.toggleRange(e.path)
+                                        } else {
+                                            state.toggle(e.path)
+                                        }
                                     },
                                     modifier =
                                         Modifier.combinedClickable(
@@ -295,7 +313,7 @@ private fun FileRow(
     isFocused: Boolean,
     showModified: Boolean,
     onToggle: () -> Unit,
-    modifier: Modifier,
+    modifier: Modifier = Modifier,
 ) {
     val bg = if (isFocused) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
     Row(
@@ -315,12 +333,13 @@ private fun FileRow(
             overflow = TextOverflow.Ellipsis,
         )
         Text(sizeText, Modifier.width(80.dp), style = MaterialTheme.typography.bodySmall)
-        if (showModified)
+        if (showModified) {
             Text(
                 formatMtime(e.mtimeMs),
                 Modifier.width(120.dp),
                 style = MaterialTheme.typography.bodySmall,
             )
+        }
     }
 }
 
@@ -328,7 +347,11 @@ private fun FileRow(
  * A folder shows its computed size, "…" while it is being computed for a size sort, and "?" if
  * computing failed.
  */
-private fun sizeText(e: FileEntry, dirSizes: Map<String, Long?>, sizing: Boolean): String =
+private fun sizeText(
+    e: FileEntry,
+    dirSizes: Map<String, Long?>,
+    sizing: Boolean,
+): String =
     when {
         !e.isDir -> formatBytes(e.size)
         e.path in dirSizes -> dirSizes[e.path]?.let(::formatBytes) ?: "?"
@@ -346,8 +369,19 @@ private fun SortHeader(
     onToggleAll: () -> Unit,
 ) {
     @Composable
-    fun Header(label: String, key: BrowserState.SortKey, modifier: Modifier) {
-        val arrow = if (sort.key != key) "" else if (sort.descending) " ▼" else " ▲"
+    fun Header(
+        label: String,
+        key: BrowserState.SortKey,
+        modifier: Modifier = Modifier,
+    ) {
+        val arrow =
+            if (sort.key != key) {
+                ""
+            } else if (sort.descending) {
+                " ▼"
+            } else {
+                " ▲"
+            }
         Text(
             label + arrow,
             modifier.clickable { onSort(key) }.padding(vertical = 4.dp),
@@ -369,7 +403,10 @@ private fun SortHeader(
 }
 
 @Composable
-private fun BottomBar(state: BrowserState, onTranscode: (BrowserState) -> Unit) {
+private fun BottomBar(
+    state: BrowserState,
+    onTranscode: (BrowserState) -> Unit,
+) {
     val selected by state.selected.collectAsState()
     val busy by state.busy.collectAsState()
     Row(

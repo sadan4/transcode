@@ -20,17 +20,16 @@ object PowerShell {
 
     private val BOOTSTRAP =
         listOf(
-                "\$ProgressPreference = 'SilentlyContinue'",
-                "\$ErrorActionPreference = 'Stop'",
-                "\$u = New-Object System.Text.UTF8Encoding \$false",
-                "[Console]::OutputEncoding = \$u",
-                "[Console]::Out.NewLine = \"`n\"",
-                "\$s = \$u.GetString([Convert]::FromBase64String([Console]::In.ReadLine()))",
-                "try { & ([ScriptBlock]::Create(\$s)) } " +
-                    "catch { [Console]::Error.WriteLine(\$_.ToString()); exit 2 }",
-                "exit 0",
-            )
-            .joinToString("\n")
+            $$"$ProgressPreference = 'SilentlyContinue'",
+            $$"$ErrorActionPreference = 'Stop'",
+            $$"$u = New-Object System.Text.UTF8Encoding $false",
+            $$"[Console]::OutputEncoding = $u",
+            "[Console]::Out.NewLine = \"`n\"",
+            $$"$s = $u.GetString([Convert]::FromBase64String([Console]::In.ReadLine()))",
+            $$"try { & ([ScriptBlock]::Create($s)) } " +
+                $$"catch { [Console]::Error.WriteLine($_.ToString()); exit 2 }",
+            "exit 0",
+        ).joinToString("\n")
 
     private val ARGV =
         listOf(
@@ -44,8 +43,7 @@ object PowerShell {
             Base64.getEncoder().encodeToString(BOOTSTRAP.toByteArray(Charsets.UTF_16LE)),
         )
 
-    fun cmd(script: String): Cmd =
-        Cmd(ARGV, Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_8)))
+    fun cmd(script: String): Cmd = Cmd(ARGV, Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_8)))
 
     /** The script a [cmd] made by [PowerShell.cmd] carries; null for any other command. */
     fun script(cmd: Cmd): String? {

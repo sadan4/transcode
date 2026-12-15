@@ -10,7 +10,6 @@ interface CommandRunner {
     fun start(cmd: Cmd): RunningProcess
 
     companion object {
-
         /**
          * Extensions rather than interface defaults, so a wrapper that delegates with `by` and
          * overrides [CommandRunner.run] sees these calls too.

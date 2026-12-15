@@ -8,16 +8,18 @@ import zip.sadan.transcode.machine.Machine
 
 class QueueGroupSpec :
     FunSpec({
-        fun job(id: String, state: JobState) =
-            Job(
-                id = id,
-                source = Location(Machine.Local, "/m/$id.mkv"),
-                worker = Machine.Local,
-                preset = Preset.DEFAULT,
-                output = Location(Machine.Local, "/av1/$id.mkv"),
-                state = state,
-                createdAt = 0,
-            )
+        fun job(
+            id: String,
+            state: JobState,
+        ) = Job(
+            id = id,
+            source = Location(Machine.Local, "/m/$id.mkv"),
+            worker = Machine.Local,
+            preset = Preset.DEFAULT,
+            output = Location(Machine.Local, "/av1/$id.mkv"),
+            state = state,
+            createdAt = 0,
+        )
         val jobs =
             listOf(
                 job("failed", JobState.Failed),

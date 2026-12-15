@@ -24,6 +24,5 @@ data class Settings(
     /** Order of the queue screen's groups; see [QueueGroup.normalize] for lists missing a group. */
     val queueOrder: List<QueueGroup> = QueueGroup.DEFAULT_ORDER,
 ) {
-    fun machineSettings(m: Machine): MachineSettings =
-        machines.firstOrNull { it.machine == m } ?: MachineSettings(m)
+    fun machineSettings(m: Machine): MachineSettings = machines.firstOrNull { it.machine == m } ?: MachineSettings(m)
 }

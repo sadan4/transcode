@@ -11,7 +11,11 @@ import zip.sadan.transcode.probe.ProbeResult
  * [argsFor].
  */
 @Serializable
-data class Preset(val name: String, val args: List<String>, val builder: PresetBuilder? = null) {
+data class Preset(
+    val name: String,
+    val args: List<String>,
+    val builder: PresetBuilder? = null,
+) {
     /**
      * Encoder names given to codec flags (`-c:v`, `-codec:a:1`, `-vcodec`, ...), excluding `copy`,
      * plus the audio encoder of a per-file builder, which [args] leave out.
@@ -19,7 +23,7 @@ data class Preset(val name: String, val args: List<String>, val builder: PresetB
     fun requiredEncoders(): Set<String> =
         args
             .zipWithNext()
-            .filter { (flag, value) -> CODEC_FLAG.matches(flag) && value != "copy" }
+            .filter { [flag, value] -> CODEC_FLAG.matches(flag) && value != "copy" }
             .map { it.second }
             .toSet() + setOfNotNull(builder?.takeIf { it.audioPerFile }?.audio?.encoder)
 
@@ -32,8 +36,10 @@ data class Preset(val name: String, val args: List<String>, val builder: PresetB
     }
 
     companion object {
-        fun fromBuilder(name: String, builder: PresetBuilder) =
-            Preset(name, builder.toArgs(), builder)
+        fun fromBuilder(
+            name: String,
+            builder: PresetBuilder,
+        ) = Preset(name, builder.toArgs(), builder)
 
         private val CODEC_FLAG = Regex("""-(?:c|codec)(?::[vasdt])?(?::\d+)?|-[vas]codec""")
 

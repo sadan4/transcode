@@ -1,8 +1,5 @@
 package zip.sadan.transcode.job
 
-import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.Path
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -16,6 +13,9 @@ import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.machine.ShellQuote
 import zip.sadan.transcode.machine.SshRunner
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
 
 class Transfer(
     private val registry: MachineRegistry,
@@ -36,10 +36,17 @@ class Transfer(
         onProgress: (Double?) -> Unit,
     ) {
         when {
-            from.machine == to.machine -> copySameMachine(from, to, move, onProgress)
-            from.machine != Machine.Local && to.machine != Machine.Local ->
+            from.machine == to.machine -> {
+                copySameMachine(from, to, move, onProgress)
+            }
+
+            from.machine != Machine.Local && to.machine != Machine.Local -> {
                 copyViaHop(jobId, from, to, onProgress)
-            else -> copyAcross(from, to, onProgress)
+            }
+
+            else -> {
+                copyAcross(from, to, onProgress)
+            }
         }
     }
 
@@ -85,25 +92,35 @@ class Transfer(
         val result =
             runnerRun(
                 runner,
-                if (move) commands.move(from.path, to.path, overwrite = true)
-                else commands.copy(from.path, to.path),
+                if (move) {
+                    commands.move(from.path, to.path, overwrite = true)
+                } else {
+                    commands.copy(from.path, to.path)
+                },
             )
         if (!result.ok) throw TransferException(tail(result.stderr.lines()))
         onProgress(1.0)
     }
 
-    private suspend fun copyAcross(from: Location, to: Location, onProgress: (Double?) -> Unit) {
-        val remote =
-            (if (from.machine is Machine.Remote) from.machine else to.machine) as Machine.Remote
+    private suspend fun copyAcross(
+        from: Location,
+        to: Location,
+        onProgress: (Double?) -> Unit,
+    ) {
+        val remote = (from.machine as? Machine.Remote ?: to.machine) as Machine.Remote
         mkdirParent(to)
         val controlDir = registry.controlDir
         val fromSpec = spec(from)
         val toSpec = spec(to)
         val useRsync = hasRsync(remote)
         val argv =
-            if (useRsync) rsyncArgv(fromSpec, toSpec, controlDir)
-            else scpArgv(fromSpec, toSpec, controlDir)
+            if (useRsync) {
+                rsyncArgv(fromSpec, toSpec, controlDir)
+            } else {
+                scpArgv(fromSpec, toSpec, controlDir)
+            }
         val lines = ArrayDeque<String>()
+
         fun keep(line: String) {
             synchronized(lines) {
                 lines.addLast(line)
@@ -130,11 +147,12 @@ class Transfer(
             } catch (e: IOException) {
                 throw TransferException("cannot start ${argv.first()}: ${e.message}")
             }
-        if (exit != 0)
+        if (exit != 0) {
             throw TransferException(
                 synchronized(lines) { tail(lines.toList()) }
                     .ifBlank { "${argv.first()} exited with $exit" },
             )
+        }
         onProgress(1.0)
     }
 
@@ -146,14 +164,16 @@ class Transfer(
         if (!result.ok) throw TransferException(tail(result.stderr.lines()))
     }
 
-    private suspend fun runnerRun(runner: CommandRunner, cmd: Cmd) =
-        try {
-            runner.run(cmd)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: IOException) {
-            throw TransferException("cannot run ${cmd.argv.first()}: ${e.message}")
-        }
+    private suspend fun runnerRun(
+        runner: CommandRunner,
+        cmd: Cmd,
+    ) = try {
+        runner.run(cmd)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IOException) {
+        throw TransferException("cannot run ${cmd.argv.first()}: ${e.message}")
+    }
 
     private fun spec(l: Location): String =
         when (val m = l.machine) {
@@ -165,10 +185,13 @@ class Transfer(
         private const val STDERR_LINES = 20
         private val PERCENT = Regex("""(\d{1,3})%""")
 
-        private fun tail(lines: List<String>): String =
-            lines.filter { it.isNotBlank() }.takeLast(STDERR_LINES).joinToString("\n")
+        private fun tail(lines: List<String>): String = lines.filter { it.isNotBlank() }.takeLast(STDERR_LINES).joinToString("\n")
 
-        fun rsyncArgv(from: String, to: String, controlDir: Path): List<String> =
+        fun rsyncArgv(
+            from: String,
+            to: String,
+            controlDir: Path,
+        ): List<String> =
             listOf(
                 "rsync",
                 "--partial",
@@ -184,15 +207,29 @@ class Transfer(
         /**
          * `-s`: SFTP protocol, so paths are taken literally rather than expanded by a remote shell.
          */
-        fun scpArgv(from: String, to: String, controlDir: Path): List<String> =
-            listOf("scp", "-s") + SshRunner.sshOptions(controlDir) + listOf("--", from, to)
+        fun scpArgv(
+            from: String,
+            to: String,
+            controlDir: Path,
+        ): List<String> =
+            buildList {
+                addAll(listOf("scp", "-s"))
+                addAll(SshRunner.sshOptions(controlDir))
+                addAll(listOf("--", from, to))
+            }
 
         /**
          * A Windows drive path gets a leading `/` (`/C:/x`), the form Windows' SFTP server uses.
          */
-        fun remoteSpec(alias: String, path: String): String =
-            if (PosixPath.isAbsolute(path) && !path.startsWith("/")) "$alias:/$path"
-            else "$alias:$path"
+        fun remoteSpec(
+            alias: String,
+            path: String,
+        ): String =
+            if (PosixPath.isAbsolute(path) && !path.startsWith("/")) {
+                "$alias:/$path"
+            } else {
+                "$alias:$path"
+            }
 
         fun parseRsyncProgress(line: String): Double? {
             val m = PERCENT.find(line) ?: return null

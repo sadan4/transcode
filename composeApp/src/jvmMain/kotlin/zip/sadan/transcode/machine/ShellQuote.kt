@@ -13,14 +13,12 @@ object ShellQuote {
         args
             .mapIndexed { i, a ->
                 if (PLAIN.matches(a) && !(i == 0 && '=' in a)) a else quote(a)
-            }
-            .joinToString(" ")
+            }.joinToString(" ")
 
     private val PLAIN = Regex("""[A-Za-z0-9_@%+=:,./-]+""")
 
     /** Like [join] but quotes an arg only when needed; for showing args to people. */
-    fun joinForDisplay(args: List<String>): String =
-        args.joinToString(" ") { if (PLAIN.matches(it)) it else quote(it) }
+    fun joinForDisplay(args: List<String>): String = args.joinToString(" ") { if (PLAIN.matches(it)) it else quote(it) }
 
     fun split(line: String): List<String> {
         val args = mutableListOf<String>()
@@ -37,6 +35,7 @@ object ShellQuote {
                     inToken = true
                     i = end
                 }
+
                 c == '"' -> {
                     i++
                     while (true) {
@@ -45,8 +44,8 @@ object ShellQuote {
                         if (d == '"') break
                         if (
                             d == '\\' &&
-                                i + 1 < line.length &&
-                                (line[i + 1] == '"' || line[i + 1] == '\\')
+                            i + 1 < line.length &&
+                            (line[i + 1] == '"' || line[i + 1] == '\\')
                         ) {
                             cur.append(line[i + 1])
                             i += 2
@@ -57,6 +56,7 @@ object ShellQuote {
                     }
                     inToken = true
                 }
+
                 c == '\\' -> {
                     if (i + 1 < line.length) {
                         i++
@@ -64,6 +64,7 @@ object ShellQuote {
                     }
                     inToken = true
                 }
+
                 c.isWhitespace() -> {
                     if (inToken) {
                         args += cur.toString()
@@ -71,6 +72,7 @@ object ShellQuote {
                         inToken = false
                     }
                 }
+
                 else -> {
                     cur.append(c)
                     inToken = true

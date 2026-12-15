@@ -3,7 +3,6 @@ package zip.sadan.transcode.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import java.util.UUID
 import zip.sadan.transcode.Preset
 import zip.sadan.transcode.fs.FileEntry
 import zip.sadan.transcode.job.Job
@@ -19,6 +18,7 @@ import zip.sadan.transcode.preset.Severity
 import zip.sadan.transcode.preset.SourceFacts
 import zip.sadan.transcode.preset.Target
 import zip.sadan.transcode.probe.ProbeResult
+import java.util.UUID
 
 class TranscodeForm(
     val source: Machine,
@@ -36,8 +36,10 @@ class TranscodeForm(
     val preferAuto: Boolean = false,
 ) {
     var worker: Machine by mutableStateOf(preferredWorker ?: source)
+
     /** The scheduler picks each job's worker ([worker] is then ignored). */
     var auto: Boolean by mutableStateOf(false)
+
     /** Set once the user picks a worker; [preferredWorker] then stops overriding the choice. */
     private var workerPicked = false
     var preset: Preset by mutableStateOf(presets.first())
@@ -57,12 +59,23 @@ class TranscodeForm(
     ): String? {
         val caps =
             when (status) {
-                is MachineStatus.Online -> status.caps
-                MachineStatus.Connecting -> return "connecting"
-                is MachineStatus.Offline -> return "offline"
+                is MachineStatus.Online -> {
+                    status.caps
+                }
+
+                MachineStatus.Connecting -> {
+                    return "connecting"
+                }
+
+                is MachineStatus.Offline -> {
+                    return "offline"
+                }
+
                 null,
-                MachineStatus.Unknown ->
+                MachineStatus.Unknown,
+                -> {
                     cachedCaps.takeIf { m == Machine.Local } ?: return "not connected"
+                }
             }
         return preset
             .requiredEncoders()
@@ -82,7 +95,10 @@ class TranscodeForm(
     }
 
     /** Null when Auto can run the selected preset: some machine of [pool] can. */
-    fun autoEligibility(pool: List<Machine>, eligibility: (Machine) -> String?): String? {
+    fun autoEligibility(
+        pool: List<Machine>,
+        eligibility: (Machine) -> String?,
+    ): String? {
         if (pool.isEmpty()) return "no machine has Use for Auto on"
         val reasons = pool.map(eligibility)
         return when {
@@ -124,7 +140,10 @@ class TranscodeForm(
     /** Outputs and replace targets whose existence [plan] needs. */
     fun pathsToCheck(): List<String> = OutputPlanner.pathsToCheck(inputs.map { it.path }, forceMkv)
 
-    fun plan(existing: Set<String>, queuedOutputs: Set<String>): List<PlannedOutput> {
+    fun plan(
+        existing: Set<String>,
+        queuedOutputs: Set<String>,
+    ): List<PlannedOutput> {
         lastExisting = existing
         lastQueued = queuedOutputs
         return OutputPlanner.plan(inputs.map { it.path }, forceMkv, existing, queuedOutputs)
@@ -139,7 +158,7 @@ class TranscodeForm(
         val target = Target.of(preset)
         val outputs = plan(lastExisting, lastQueued).associate { it.input to it.output }
         return probes
-            .flatMap { (input, probe) ->
+            .flatMap { [input, probe] ->
                 val ext =
                     outputs[input]
                         ?.substringAfterLast('/')
@@ -150,8 +169,7 @@ class TranscodeForm(
                     target,
                     setOfNotNull(ext?.takeIf { it.isNotEmpty() }),
                 )
-            }
-            .distinct()
+            }.distinct()
             .sortedBy { it.severity != Severity.WARN }
     }
 

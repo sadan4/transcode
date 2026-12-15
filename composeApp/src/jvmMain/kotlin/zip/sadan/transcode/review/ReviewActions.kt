@@ -1,8 +1,6 @@
 package zip.sadan.transcode.review
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -20,6 +18,8 @@ import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.probe.Ffprobe
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 private val logger = KotlinLogging.logger {}
 
@@ -73,10 +73,12 @@ class ReviewActions(
 
     private suspend fun doReplace(job: Job): Result<Job> =
         guarded(job.id) { current ->
-            if (current.source == current.output)
+            if (current.source == current.output) {
                 fail("source and output are the same file; nothing changed")
-            if (current.source.machine != current.output.machine)
+            }
+            if (current.source.machine != current.output.machine) {
                 fail("output and original are on different machines; nothing changed")
+            }
             val target = replaceTarget(current)
             val run = runner(current.source.machine)
             val commands = registry.commands(current.source.machine)
@@ -87,11 +89,15 @@ class ReviewActions(
             if (!alreadyMoved && target != current.source) {
                 val exists = run.run(commands.exists(target.path))
                 when {
-                    exists.ok -> fail("${target.path} already exists; nothing changed")
-                    exists.exitCode != 1 ->
+                    exists.ok -> {
+                        fail("${target.path} already exists; nothing changed")
+                    }
+
+                    exists.exitCode != 1 -> {
                         fail(
                             "could not check ${target.path} (${exists.errorText()}); nothing changed",
                         )
+                    }
                 }
             }
             withContext(NonCancellable) {
@@ -109,10 +115,11 @@ class ReviewActions(
                     val moved =
                         run.run(commands.nonEmptyFile(target.path)).ok &&
                             run.run(commands.exists(current.output.path)).exitCode == 1
-                    if (!moved)
+                    if (!moved) {
                         fail(
                             "could not move output to ${target.path} (${mv.errorText()}); output left at ${current.output.path}",
                         )
+                    }
                 }
                 if (target != current.source) {
                     val rm = run.run(commands.remove(current.source.path))
@@ -133,17 +140,22 @@ class ReviewActions(
 
     suspend fun reject(job: Job): Result<Job> =
         guarded(job.id) { current ->
-            if (current.source == current.output)
+            if (current.source == current.output) {
                 fail("source and output are the same file; nothing deleted")
+            }
             val original =
                 runner(current.source.machine)
                     .run(registry.commands(current.source.machine).exists(current.source.path))
             when {
-                original.exitCode == 1 -> fail("original is gone — not deleting the output")
-                !original.ok ->
+                original.exitCode == 1 -> {
+                    fail("original is gone — not deleting the output")
+                }
+
+                !original.ok -> {
                     fail(
                         "could not verify original (${original.stderr.trim().ifEmpty { "exit ${original.exitCode}" }}); output kept",
                     )
+                }
             }
             withContext(NonCancellable) {
                 val rm =
@@ -174,9 +186,13 @@ class ReviewActions(
             runner(current.output.machine)
                 .run(registry.commands(current.output.machine).nonEmptyFile(current.output.path))
         when {
-            outputOk.exitCode == 1 ->
+            outputOk.exitCode == 1 -> {
                 fail("output is missing or empty: ${current.output.path}; original kept")
-            !outputOk.ok -> fail("could not verify output (${outputOk.errorText()}); original kept")
+            }
+
+            !outputOk.ok -> {
+                fail("could not verify output (${outputOk.errorText()}); original kept")
+            }
         }
     }
 
@@ -203,7 +219,11 @@ class ReviewActions(
 
     private fun CommandResult.errorText(): String = stderr.trim().ifEmpty { "exit $exitCode" }
 
-    private fun finish(current: Job, state: JobState, output: Location = current.output): Job {
+    private fun finish(
+        current: Job,
+        state: JobState,
+        output: Location = current.output,
+    ): Job {
         player.clearCache(current.id)
         reports.remove(current.id)
         val leftover = dropReviewCopy(current)
@@ -231,8 +251,9 @@ class ReviewActions(
      */
     private fun dropReviewCopy(job: Job): String? {
         val dir = job.workerJobDir ?: return null
-        if (job.reviewCopy == null || job.worker != Machine.Local || PosixPath.name(dir) != job.id)
+        if (job.reviewCopy == null || job.worker != Machine.Local || PosixPath.name(dir) != job.id) {
             return null
+        }
         val f = File(dir)
         return if (f.deleteRecursively() || !f.exists()) null else dir
     }
@@ -243,14 +264,18 @@ class ReviewActions(
      * Serialises actions per job and re-reads the stored job, so a stale copy or a double click
      * cannot act twice.
      */
-    private suspend fun guarded(id: String, block: suspend (Job) -> Job): Result<Job> =
+    private suspend fun guarded(
+        id: String,
+        block: suspend (Job) -> Job,
+    ): Result<Job> =
         locks
             .computeIfAbsent(id) { Mutex() }
             .withLock {
                 try {
                     val current = store.get(id) ?: fail("job no longer exists")
-                    if (current.state != JobState.AwaitingReview)
+                    if (current.state != JobState.AwaitingReview) {
                         fail("job is ${current.state}, not AwaitingReview")
+                    }
                     Result.success(block(current))
                 } catch (e: CancellationException) {
                     throw e
@@ -265,7 +290,6 @@ class ReviewActions(
          * Where [replace] puts the output: the original's folder and name, with the output's
          * extension.
          */
-        fun replaceTarget(job: Job): Location =
-            Location(job.source.machine, OutputPlanner.targetFor(job.source.path, job.output.path))
+        fun replaceTarget(job: Job): Location = Location(job.source.machine, OutputPlanner.targetFor(job.source.path, job.output.path))
     }
 }

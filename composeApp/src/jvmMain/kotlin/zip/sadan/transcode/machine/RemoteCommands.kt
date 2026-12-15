@@ -16,13 +16,20 @@ interface RemoteCommands {
     fun mkdirs(dir: String): Cmd
 
     /** Copies file [from] to [to], replacing [to]. */
-    fun copy(from: String, to: String): Cmd
+    fun copy(
+        from: String,
+        to: String,
+    ): Cmd
 
     /**
      * Renames file [from] to [to]. With [overwrite] it replaces [to]; without, an existing [to] is
      * left alone and the move does not happen (callers check the result with [exists]).
      */
-    fun move(from: String, to: String, overwrite: Boolean): Cmd
+    fun move(
+        from: String,
+        to: String,
+        overwrite: Boolean,
+    ): Cmd
 
     /** Deletes file [path]; a missing file is fine. */
     fun remove(path: String): Cmd
@@ -43,7 +50,10 @@ interface RemoteCommands {
     fun readText(path: String): Cmd
 
     /** Prints the last [n] lines of the file. */
-    fun tailLines(path: String, n: Int): Cmd
+    fun tailLines(
+        path: String,
+        n: Int,
+    ): Cmd
 
     /** Prints the file's size in bytes. */
     fun fileSize(path: String): Cmd
@@ -60,22 +70,35 @@ interface RemoteCommands {
     fun exec(argv: List<String>): Cmd
 
     /** Prints the file's bytes from [offset] (0-based) to its end. */
-    fun streamFrom(path: String, offset: Long): Cmd
+    fun streamFrom(
+        path: String,
+        offset: Long,
+    ): Cmd
 
     /** The capability check; its stdout is read by [Capabilities.parse]. */
     fun capabilityProbe(settings: MachineSettings): Cmd
 
     /** Starts [argv] detached in [jobDir]; prints `PID:<n>` (see [EncodeScripts]). */
-    fun launchEncode(jobDir: String, argv: List<String>): Cmd
+    fun launchEncode(
+        jobDir: String,
+        argv: List<String>,
+    ): Cmd
 
     /** Prints the encode's status; read by [EncodeScripts.parseStatus]. */
-    fun encodeStatus(jobDir: String, pid: Long): Cmd
+    fun encodeStatus(
+        jobDir: String,
+        pid: Long,
+    ): Cmd
 
     /**
      * Signals the encode [pid] if it is alive and ours: `0` (liveness), `TERM` or `KILL`. Exits 0
      * if signalled, 1 if dead or not ours.
      */
-    fun signalEncode(jobDir: String, pid: Long, signal: String): Cmd
+    fun signalEncode(
+        jobDir: String,
+        pid: Long,
+        signal: String,
+    ): Cmd
 
     companion object {
         fun of(os: RemoteOs): RemoteCommands =

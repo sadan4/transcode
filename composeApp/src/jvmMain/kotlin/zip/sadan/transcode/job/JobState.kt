@@ -7,9 +7,11 @@ enum class JobState {
     Queued,
     BlockedLowDisk,
     StagingIn,
+
     /** Source copied into the worker job dir and probed; waits for an encode slot. */
     Staged,
     Encoding,
+
     /**
      * ffmpeg exited 0; the output waits in the worker job dir (encodePid kept) for its stage-out.
      * With an error set, an earlier stage-out failed and is retried later.
@@ -21,7 +23,8 @@ enum class JobState {
     Rejected,
     Failed,
     Cancelled,
-    Interrupted;
+    Interrupted,
+    ;
 
     val active
         get() = this in setOf(StagingIn, Encoding, StagingOut)

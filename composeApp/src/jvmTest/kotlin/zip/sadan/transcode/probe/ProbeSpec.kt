@@ -6,11 +6,11 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldStartWith
-import java.nio.file.Files
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.store.SettingsStore
+import java.nio.file.Files
 
 class ProbeSpec :
     FunSpec({
@@ -26,15 +26,14 @@ class ProbeSpec :
         }
         test("audio and subtitle summaries omit empty parts") {
             ProbeStream(
-                    1,
-                    "audio",
-                    "aac",
-                    "LC",
-                    channels = 1,
-                    channelLayout = "mono",
-                    tags = mapOf("language" to "eng"),
-                )
-                .summary() shouldBe "A1 aac LC 1ch mono eng"
+                1,
+                "audio",
+                "aac",
+                "LC",
+                channels = 1,
+                channelLayout = "mono",
+                tags = mapOf("language" to "eng"),
+            ).summary() shouldBe "A1 aac LC 1ch mono eng"
             ProbeStream(2, "subtitle", "subrip", tags = mapOf("language" to "eng"))
                 .summary() shouldBe "S2 subrip eng"
             ProbeStream(3, "data").summary() shouldBe "D3"
@@ -61,7 +60,10 @@ class ProbeSpec :
             ProbeStream(index = 0, avgFrameRate = "0/0").fps.shouldBeNull()
         }
         test("empty format has no duration") {
-            ProbeParser.parse("""{"format":{},"streams":[]}""").format.durationSec.shouldBeNull()
+            ProbeParser
+                .parse("""{"format":{},"streams":[]}""")
+                .format.durationSec
+                .shouldBeNull()
         }
         test("probe of missing file fails with stderr") {
             val dir = Files.createTempDirectory("probe-spec")

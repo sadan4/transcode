@@ -5,15 +5,15 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.string.shouldStartWith
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URI
-import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.review.StreamServer.RangeResult
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
+import java.nio.file.Files
 
 class StreamServerSpec :
     FunSpec({
@@ -60,24 +60,25 @@ class StreamServerSpec :
             url shouldStartWith "http://127.0.0.1:"
             url shouldEndWith
                 "/" +
-                    java.net.URLEncoder.encode(file.fileName.toString(), Charsets.UTF_8)
-                        .replace("+", "%20")
+                java.net.URLEncoder
+                    .encode(file.fileName.toString(), Charsets.UTF_8)
+                    .replace("+", "%20")
 
-            val (code, headers, body) = get(url)
+            val [code, headers, body] = get(url)
             code shouldBe 200
-            headers["Accept-ranges"] ?: headers["Accept-Ranges"] shouldBe "bytes"
+            (headers["Accept-ranges"] ?: headers["Accept-Ranges"]) shouldBe "bytes"
             body.contentEquals(data) shouldBe true
 
-            val (pc, ph, pb) = get(url, "bytes=500000-500009")
+            val [pc, ph, pb] = get(url, "bytes=500000-500009")
             pc shouldBe 206
             (ph["Content-range"] ?: ph["Content-Range"]) shouldBe "bytes 500000-500009/1000000"
             pb.contentEquals(data.copyOfRange(500000, 500010)) shouldBe true
 
-            val (tc, _, tb) = get(url, "bytes=999990-")
+            val [tc, _, tb] = get(url, "bytes=999990-")
             tc shouldBe 206
             tb.contentEquals(data.copyOfRange(999990, 1000000)) shouldBe true
 
-            val (hc, hh, hb) = get(url, method = "HEAD")
+            val [hc, hh, hb] = get(url, method = "HEAD")
             hc shouldBe 200
             (hh["Content-length"] ?: hh["Content-Length"]) shouldBe "1000000"
             hb.size shouldBe 0
@@ -91,11 +92,10 @@ class StreamServerSpec :
             val b = runBlocking { server.url(loc) }
             a shouldBe b
             get(
-                    a.replaceAfterLast(":", "") +
-                        a.substringAfterLast(":").substringBefore("/") +
-                        "/0000/x",
-                )
-                .first shouldBe 404
+                a.replaceAfterLast(":", "") +
+                    a.substringAfterLast(":").substringBefore("/") +
+                    "/0000/x",
+            ).first shouldBe 404
         }
 
         test("a missing file fails before any url is made") {

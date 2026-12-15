@@ -5,12 +5,13 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
-import java.nio.file.Files
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
 import zip.sadan.transcode.machine.Pwsh
 import zip.sadan.transcode.machine.WindowsCommands
+import java.nio.file.Files
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 private val PID = Regex("""(?m)^PID:(\d+)\s*$""")
 
@@ -24,28 +25,36 @@ class WindowsEncodeSpec :
         val runner = Pwsh.runner()
 
         fun jobDir() =
-            Files.createTempDirectory("winenc")
-                .resolve("it's a \$job [1]")
+            Files
+                .createTempDirectory("winenc")
+                .resolve($$"it's a $job [1]")
                 .also {
                     Files.createDirectories(it)
-                }
-                .toString()
+                }.toString()
 
         /**
          * A stand-in encoder: its command line holds [dir], as ffmpeg's does via -progress. The
          * script must not end in a lone command, which sh would exec in its place (dropping [dir]).
          */
-        fun encoder(dir: String, script: String) = listOf("sh", "-c", script, "sh", dir)
+        fun encoder(
+            dir: String,
+            script: String,
+        ) = listOf("sh", "-c", script, "sh", dir)
 
-        suspend fun status(dir: String, pid: Long) =
-            EncodeScripts.parseStatus(runner.run(WindowsCommands.encodeStatus(dir, pid)).stdout)
+        suspend fun status(
+            dir: String,
+            pid: Long,
+        ) = EncodeScripts.parseStatus(runner.run(WindowsCommands.encodeStatus(dir, pid)).stdout)
 
-        suspend fun awaitExit(dir: String, pid: Long): EncodeStatus.Exited {
+        suspend fun awaitExit(
+            dir: String,
+            pid: Long,
+        ): EncodeStatus.Exited {
             val start = TimeSource.Monotonic.markNow()
             while (start.elapsedNow() < 20.seconds) {
                 val s = status(dir, pid)
                 if (s is EncodeStatus.Exited) return s
-                delay(200)
+                delay(200.milliseconds)
             }
             error("encode did not exit")
         }
@@ -59,7 +68,7 @@ class WindowsEncodeSpec :
                             dir,
                             encoder(
                                 dir,
-                                "echo 'frame=7' > \"\$1/progress.log\"; echo oops ünï >&2; sleep 3; exit 3",
+                                $$"echo 'frame=7' > \"$1/progress.log\"; echo oops ünï >&2; sleep 3; exit 3",
                             ),
                         ),
                     )
@@ -78,12 +87,16 @@ class WindowsEncodeSpec :
                     runner.run(
                         WindowsCommands.launchEncode(
                             dir,
-                            encoder(dir, "sleep 2; echo done > \"\$1/out\""),
+                            encoder(dir, $$"sleep 2; echo done > \"$1/out\""),
                         ),
                     )
                 val pid = PID.find(r.stdout)!!.groupValues[1].toLong()
                 awaitExit(dir, pid).code shouldBe 0
-                Files.readString(java.nio.file.Path.of(dir, "out")).trim() shouldBe "done"
+                Files
+                    .readString(
+                        java.nio.file.Path
+                            .of(dir, "out"),
+                    ).trim() shouldBe "done"
             }
 
             test("signal 0 checks liveness; KILL stops it; a dead pid is not signalled") {
@@ -110,9 +123,22 @@ class WindowsEncodeSpec :
                 val dir = jobDir()
                 val r = runner.run(WindowsCommands.launchEncode(dir, encoder(dir, "exit 0")))
                 r.exitCode shouldBe 0
-                val first = Files.readAllLines(java.nio.file.Path.of(dir, "encode.ps1")).first()
+                val first =
+                    Files
+                        .readAllLines(
+                            java.nio.file.Path
+                                .of(dir, "encode.ps1"),
+                        ).first()
                 first.removePrefix("﻿") shouldBe
-                    "\$exe = '${java.nio.file.Path.of(ProcessBuilder("sh", "-c", "command -v sh").start().inputStream.readBytes().decodeToString().trim()).toRealPath()}'"
+                    $$"$exe = '$${
+                        java.nio.file.Path.of(
+                            ProcessBuilder(
+                                "sh",
+                                "-c",
+                                "command -v sh",
+                            ).start().inputStream.readBytes().decodeToString().trim(),
+                        ).toRealPath()
+                    }'"
             }
 
             test("an encoder reached through a symlink is run by its target") {
@@ -126,9 +152,17 @@ class WindowsEncodeSpec :
                         .readBytes()
                         .decodeToString()
                         .trim()
-                val target = java.nio.file.Path.of(sh).toRealPath().toString()
+                val target =
+                    java.nio.file.Path
+                        .of(sh)
+                        .toRealPath()
+                        .toString()
                 val link = Files.createTempDirectory("links").resolve("enc")
-                Files.createSymbolicLink(link, java.nio.file.Path.of(target))
+                Files.createSymbolicLink(
+                    link,
+                    java.nio.file.Path
+                        .of(target),
+                )
                 val r =
                     runner.run(
                         WindowsCommands.launchEncode(
@@ -137,9 +171,12 @@ class WindowsEncodeSpec :
                         ),
                     )
                 r.exitCode shouldBe 0
-                Files.readAllLines(java.nio.file.Path.of(dir, "encode.ps1"))
-                    .first()
-                    .removePrefix("﻿") shouldBe "\$exe = '$target'"
+                Files
+                    .readAllLines(
+                        java.nio.file.Path
+                            .of(dir, "encode.ps1"),
+                    ).first()
+                    .removePrefix("﻿") shouldBe $$"$exe = '$$target'"
             }
 
             test("an encoder that cannot start fails the launch quickly, with the reason") {

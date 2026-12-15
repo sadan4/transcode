@@ -1,9 +1,9 @@
 package zip.sadan.transcode.probe
 
-import java.math.BigDecimal
-import java.math.RoundingMode
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 @Serializable
 data class ProbeStream(
@@ -71,19 +71,23 @@ data class ProbeStream(
                 if (width != null && height != null) parts += "${width}x$height"
                 parts += fps?.let { formatFps(it) + "fps" }
                 parts += pixFmt
-                if (colorTransfer == "smpte2084" || colorTransfer == "arib-std-b67")
+                if (colorTransfer == "smpte2084" || colorTransfer == "arib-std-b67") {
                     parts += "HDR($colorTransfer)"
+                }
             }
+
             "audio" -> {
                 parts += channels?.let { "${it}ch" }
                 parts += channelLayout
                 parts += language
             }
-            else -> parts += language
+
+            else -> {
+                parts += language
+            }
         }
         return parts.filter { !it.isNullOrEmpty() }.joinToString(" ")
     }
 
-    private fun formatFps(v: Double): String =
-        BigDecimal(v).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    private fun formatFps(v: Double): String = BigDecimal(v).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 }
