@@ -7,10 +7,10 @@ import kotlinx.coroutines.withContext
 import zip.sadan.transcode.fs.PosixPath
 import zip.sadan.transcode.machine.Cmd
 import zip.sadan.transcode.machine.CommandRunner
-import zip.sadan.transcode.machine.CommandRunner.Companion.start
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
+import zip.sadan.transcode.machine.RemoteCommands
 import zip.sadan.transcode.machine.ShellQuote
 import zip.sadan.transcode.machine.SshRunner
 import java.io.IOException
@@ -89,17 +89,52 @@ class Transfer(
         onProgress(null)
         mkdirParent(to)
         val commands = registry.commands(from.machine)
-        val result =
-            runnerRun(
-                runner,
-                if (move) {
-                    commands.move(from.path, to.path, overwrite = true)
-                } else {
-                    commands.copy(from.path, to.path)
-                },
-            )
-        if (!result.ok) throw TransferException(tail(result.stderr.lines()))
+        if (move) {
+            val result = runnerRun(runner, commands.move(from.path, to.path, overwrite = true))
+            if (!result.ok) throw TransferException(tail(result.stderr.lines()))
+        } else {
+            // A big file on a slow disk takes a while even on one machine: stream the copy's
+            // progress lines.
+            stream(runner, commands.copy(from.path, to.path)) { line ->
+                RemoteCommands.parseCopyProgress(line)?.also(onProgress) != null
+            }
+        }
         onProgress(1.0)
+    }
+
+    /**
+     * Runs [cmd] to completion, giving [onStdout] each stdout line; lines it returns false for, and
+     * all of stderr, make up the [TransferException] message when the command fails.
+     */
+    private suspend fun stream(
+        runner: CommandRunner,
+        cmd: Cmd,
+        onStdout: (String) -> Boolean,
+    ) {
+        val lines = ArrayDeque<String>()
+
+        fun keep(line: String) {
+            synchronized(lines) {
+                lines.addLast(line)
+                if (lines.size > STDERR_LINES) lines.removeFirst()
+            }
+        }
+        val exit =
+            try {
+                runner
+                    .start(cmd)
+                    .await(onStdout = { if (!onStdout(it)) keep(it) }, onStderr = ::keep)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                throw TransferException("cannot start ${cmd.argv.first()}: ${e.message}")
+            }
+        if (exit != 0) {
+            throw TransferException(
+                synchronized(lines) { tail(lines.toList()) }
+                    .ifBlank { "${cmd.argv.first()} exited with $exit" },
+            )
+        }
     }
 
     private suspend fun copyAcross(
@@ -119,39 +154,9 @@ class Transfer(
             } else {
                 scpArgv(fromSpec, toSpec, controlDir)
             }
-        val lines = ArrayDeque<String>()
-
-        fun keep(line: String) {
-            synchronized(lines) {
-                lines.addLast(line)
-                if (lines.size > STDERR_LINES) lines.removeFirst()
-            }
-        }
         onProgress(null)
-        val exit =
-            try {
-                registry
-                    .runner(Machine.Local)
-                    .start(argv)
-                    .await(
-                        onStdout = { line ->
-                            if (useRsync) {
-                                val p = parseRsyncProgress(line)
-                                if (p != null) onProgress(p) else keep(line)
-                            }
-                        },
-                        onStderr = ::keep,
-                    )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: IOException) {
-                throw TransferException("cannot start ${argv.first()}: ${e.message}")
-            }
-        if (exit != 0) {
-            throw TransferException(
-                synchronized(lines) { tail(lines.toList()) }
-                    .ifBlank { "${argv.first()} exited with $exit" },
-            )
+        stream(registry.runner(Machine.Local), Cmd(argv)) { line ->
+            useRsync && parseRsyncProgress(line)?.also(onProgress) != null
         }
         onProgress(1.0)
     }

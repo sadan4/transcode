@@ -140,7 +140,26 @@ object WindowsCommands : RemoteCommands {
     override fun copy(
         from: String,
         to: String,
-    ) = ps($$"[IO.File]::Copy($${lit(from)}, $${lit(to)}, $true)")
+    ) = ps(
+        // A chunked copy rather than File.Copy: CopyFileEx sizes the target up front, so its size
+        // can't show progress.
+        $$"$src = Open-Shared $${lit(from)}",
+        "try {",
+        $$"    $dst = New-Object IO.FileStream($${lit(to)}, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::Read)",
+        "    try {",
+        $$"        $total = $src.Length",
+        $$"        $done = [long]0",
+        $$"        $buf = New-Object byte[] 4194304",
+        $$"        $sw = [Diagnostics.Stopwatch]::StartNew()",
+        $$"        Out-Raw \"0 $total`n\"",
+        $$"        while (($k = $src.Read($buf, 0, $buf.Length)) -gt 0) {",
+        $$"            $dst.Write($buf, 0, $k)",
+        $$"            $done += $k",
+        $$"            if ($sw.ElapsedMilliseconds -ge 1000) { Out-Raw \"$done $total`n\"; $sw.Restart() }",
+        "        }",
+        $$"    } finally { $dst.Dispose() }",
+        $$"} finally { $src.Dispose() }",
+    )
 
     /**
      * With [overwrite], `File.Replace` swaps the target in one step; without, `File.Move` refuses

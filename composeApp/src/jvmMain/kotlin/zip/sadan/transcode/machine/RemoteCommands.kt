@@ -15,7 +15,11 @@ interface RemoteCommands {
     /** `mkdir -p`. */
     fun mkdirs(dir: String): Cmd
 
-    /** Copies file [from] to [to], replacing [to]. */
+    /**
+     * Copies file [from] to [to], replacing [to]. While it runs it prints progress lines
+     * `<bytes copied> <total bytes>` (see [parseCopyProgress]), about one a second. If writing a
+     * progress line fails (the reader went away), the copy stops.
+     */
     fun copy(
         from: String,
         to: String,
@@ -101,6 +105,17 @@ interface RemoteCommands {
     ): Cmd
 
     companion object {
+        private val COPY_PROGRESS = Regex("""^\s*(\d+) (\d+)\s*$""")
+
+        /** The fraction a [copy] progress line reports; null for any other line. */
+        fun parseCopyProgress(line: String): Double? {
+            val m = COPY_PROGRESS.matchEntire(line) ?: return null
+            val done = m.groupValues[1].toDoubleOrNull() ?: return null
+            val total = m.groupValues[2].toDoubleOrNull() ?: return null
+            if (total <= 0) return null
+            return (done / total).coerceIn(0.0, 1.0)
+        }
+
         fun of(os: RemoteOs): RemoteCommands =
             when (os) {
                 RemoteOs.Posix -> PosixCommands

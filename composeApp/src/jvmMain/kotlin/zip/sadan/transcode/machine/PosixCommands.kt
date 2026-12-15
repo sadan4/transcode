@@ -15,7 +15,27 @@ object PosixCommands : RemoteCommands {
     override fun copy(
         from: String,
         to: String,
-    ) = Cmd(listOf("cp", "--", from, to))
+    ) = sh(COPY_SCRIPT, from, to)
+
+    /**
+     * `cp` in the background while the shell reports the target's size. Sizes come from `ls -ln`
+     * rather than `wc -c`, which on some systems reads the whole file. A failed progress write
+     * (SIGPIPE: ssh went away) kills the `cp`.
+     */
+    private val COPY_SCRIPT =
+        $$"""
+        size() { ls -ln -- "$1" 2>/dev/null | awk 'NR == 1 { print $5 }'; }
+        total=$(size "$1")
+        cp -- "$1" "$2" &
+        pid=$!
+        trap 'kill "$pid" 2>/dev/null; exit 1' HUP INT TERM PIPE
+        while kill -0 "$pid" 2>/dev/null; do
+            n=$(size "$2")
+            echo "${n:-0} ${total:-0}"
+            sleep 1
+        done
+        wait "$pid"
+        """.trimIndent()
 
     override fun move(
         from: String,
