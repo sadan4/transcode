@@ -1,5 +1,7 @@
 package zip.sadan.transcode.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -341,15 +344,9 @@ private fun ColumnScope.BuilderFields(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 AudioSource.entries.forEach { src ->
-                    FilterChip(
-                        selected = src in from,
-                        onClick = {
-                            onChange(
-                                b.copy(audioFrom = if (src in from) from - src else from + src),
-                            )
-                        },
-                        label = { Text(src.label) },
-                    )
+                    AudioSourceChip(src, src in from) {
+                        onChange(b.copy(audioFrom = if (src in from) from - src else from + src))
+                    }
                 }
             }
             b.validate()[Field.AUDIO_FROM]?.let {
@@ -456,6 +453,28 @@ internal fun NoteLine(
         fontWeight = if (warn) FontWeight.Medium else FontWeight.Normal,
         color = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
     )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AudioSourceChip(
+    src: AudioSource,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    TooltipArea(
+        tooltip = {
+            Surface(shape = MaterialTheme.shapes.small, tonalElevation = 4.dp) {
+                Text(
+                    src.description,
+                    Modifier.padding(8.dp).widthIn(max = 280.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+    ) {
+        FilterChip(selected = selected, onClick = onClick, label = { Text(src.label) })
+    }
 }
 
 @Composable
