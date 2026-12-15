@@ -27,6 +27,9 @@
         </encoder>
     </appender>
 
+    <!-- dbus-java logs every message at DEBUG -->
+    <logger name="org.freedesktop.dbus" level="INFO"/>
+
     <root level="${LEVEL}">
         <appender-ref ref="CONSOLE"/>
         <appender-ref ref="FILE"/>

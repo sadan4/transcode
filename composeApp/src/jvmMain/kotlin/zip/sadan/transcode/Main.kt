@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.res.loadSvgPainter
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
@@ -28,6 +29,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import zip.sadan.transcode.log.Logging
 import zip.sadan.transcode.machine.AppPaths
+import zip.sadan.transcode.tray.AppTray
+import zip.sadan.transcode.tray.TrayContent
+import zip.sadan.transcode.tray.trayTooltip
 import zip.sadan.transcode.ui.App
 import zip.sadan.transcode.ui.WindowFrame
 import java.awt.Dimension
@@ -66,6 +70,11 @@ private fun app() =
         }
 
         val windowState = rememberWindowState(size = DpSize(1200.dp, 800.dp))
+        val settings by model.settings.settings.collectAsState()
+        val running by model.scheduler.runningCount.collectAsState()
+        var windowShown by remember { mutableStateOf(true) }
+        // A panel shows the tray icon, so the window can hide behind it.
+        var trayShown by remember { mutableStateOf(false) }
         val requestClose = {
             if (closing) {
                 // shutdown already in progress
@@ -83,18 +92,58 @@ private fun app() =
                 }
             }
 
+        if (settings.minimizeToTray) {
+            AppTray(
+                icon = icon,
+                content = TrayContent(trayTooltip(running), windowShown),
+                onToggleWindow = { windowShown = !windowShown },
+                onQuit = {
+                    windowShown = true
+                    requestClose()
+                },
+                onAvailableChange = { available ->
+                    trayShown = available
+                    if (!available) windowShown = true
+                },
+            )
+        }
+        val minimize = {
+            if (trayShown) windowShown = false else windowState.isMinimized = true
+        }
+        // Minimizing through the window manager (taskbar, shortcut) goes to the tray too.
+        LaunchedEffect(trayShown) {
+            if (!trayShown) return@LaunchedEffect
+            snapshotFlow { windowState.isMinimized }.collect { minimized ->
+                if (minimized) {
+                    windowShown = false
+                    windowState.isMinimized = false
+                }
+            }
+        }
+
         Window(
             title = "Transcode",
             icon = icon,
             state = windowState,
+            visible = windowShown,
             undecorated = true,
             onCloseRequest = requestClose,
         ) {
             LaunchedEffect(Unit) { window.minimumSize = Dimension(640, 400) }
+            LaunchedEffect(windowShown) {
+                if (windowShown) {
+                    window.toFront()
+                    window.requestFocus()
+                }
+            }
             MaterialTheme(colorScheme = darkColorScheme()) {
-                WindowFrame(windowState, title = "Transcode", onCloseRequest = requestClose) {
+                WindowFrame(
+                    windowState,
+                    title = "Transcode",
+                    onMinimize = minimize,
+                    onCloseRequest = requestClose,
+                ) {
                     App(model)
-                    val running by model.scheduler.runningCount.collectAsState()
                     // Nothing left to protect: close without asking.
                     LaunchedEffect(running, confirmClose, closing) {
                         if (confirmClose && !closing && running == 0) {

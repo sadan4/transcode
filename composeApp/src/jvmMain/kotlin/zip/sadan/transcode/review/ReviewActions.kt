@@ -2,7 +2,10 @@ package zip.sadan.transcode.review
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -16,6 +19,7 @@ import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineRegistry
 import zip.sadan.transcode.probe.Ffprobe
+import zip.sadan.transcode.probe.ProbeResult
 import zip.sadan.transcode.store.JobStore
 import zip.sadan.transcode.store.SettingsStore
 import java.io.File
@@ -37,8 +41,10 @@ class ReviewActions(
      * [zip.sadan.transcode.store.Settings.removeReplaced] is on.
      */
     private val removeJob: (String) -> Unit = store::remove,
+    private val audio: AudioLevelAnalyzer = AudioLevelAnalyzer(registry, settings),
 ) {
     private val reports = ConcurrentHashMap<String, VerifyReport>()
+    private val timelines = ConcurrentHashMap<String, AudioTimeline>()
     private val locks = ConcurrentHashMap<String, Mutex>()
 
     suspend fun report(job: Job): Result<VerifyReport> {
@@ -59,6 +65,65 @@ class ReviewActions(
         reports[job.id] = report
         return Result.success(report)
     }
+
+    /**
+     * Measures the audio levels of every track of the original and the output (the local copies
+     * when the job kept them) side by side, and compares them. [onProgress] gets 0..1.
+     */
+    suspend fun audioTimeline(
+        job: Job,
+        onProgress: (Double) -> Unit = {},
+    ): Result<AudioTimeline> {
+        timelines[job.id]?.let {
+            return Result.success(it)
+        }
+        return try {
+            val source = preferLocal(job.reviewInput, job.source)
+            val output = preferLocal(job.reviewCopy, job.output)
+            val progress = DoubleArray(2)
+            val (src, out) =
+                coroutineScope {
+                    listOf(source, output)
+                        .mapIndexed { i, loc ->
+                            async {
+                                val probe =
+                                    ffprobe.probe(loc).getOrElse {
+                                        fail("probe of ${if (i == 0) "original" else "output"} failed: ${it.message}")
+                                    }
+                                val levels =
+                                    audio.levels(
+                                        loc,
+                                        probe.streams.count { it.codecType == "audio" },
+                                        probe.format.durationSec,
+                                    ) { p ->
+                                        synchronized(progress) {
+                                            progress[i] = p
+                                            onProgress(progress.average())
+                                        }
+                                    }
+                                probe to levels
+                            }
+                        }.map { it.await() }
+                }
+            val timeline = AudioTimeline(src.first, out.first, AudioCompare.compare(src.second, out.second))
+            timelines[job.id] = timeline
+            Result.success(timeline)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn(e) { "job ${job.id}: audio timeline failed" }
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun preferLocal(
+        localCopy: String?,
+        fallback: Location,
+    ): Location =
+        localCopy
+            ?.takeIf { withContext(Dispatchers.IO) { File(it).isFile } }
+            ?.let { Location(Machine.Local, it) }
+            ?: fallback
 
     /**
      * Accepts by moving the output to [replaceTarget] (the original's folder and name). The
@@ -226,6 +291,7 @@ class ReviewActions(
     ): Job {
         player.clearCache(current.id)
         reports.remove(current.id)
+        timelines.remove(current.id)
         val leftover = dropReviewCopy(current)
         // Re-read: the job may have been removed meanwhile, and a stale copy would bring it back.
         val latest = store.get(current.id) ?: return current.copy(state = state, output = output)
@@ -293,3 +359,10 @@ class ReviewActions(
         fun replaceTarget(job: Job): Location = Location(job.source.machine, OutputPlanner.targetFor(job.source.path, job.output.path))
     }
 }
+
+/** [AudioCompare] of the original and the output, with the probes of the files measured. */
+class AudioTimeline(
+    val source: ProbeResult,
+    val output: ProbeResult,
+    val comparison: AudioComparison,
+)

@@ -63,6 +63,7 @@ private val ResizeCorner = 12.dp
 fun FrameWindowScope.WindowFrame(
     state: WindowState,
     title: String,
+    onMinimize: () -> Unit,
     onCloseRequest: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
@@ -80,7 +81,7 @@ fun FrameWindowScope.WindowFrame(
             ).padding(if (floating) 1.dp else 0.dp),
     ) {
         Column(Modifier.fillMaxSize()) {
-            TitleBar(state, title, onCloseRequest)
+            TitleBar(state, title, onMinimize, onCloseRequest)
             Box(Modifier.fillMaxWidth().weight(1f)) { content() }
         }
         if (floating && window.isResizable) ResizeHandles(window)
@@ -100,6 +101,7 @@ private fun WindowState.toggleMaximized() {
 private fun FrameWindowScope.TitleBar(
     state: WindowState,
     title: String,
+    onMinimize: () -> Unit,
     onCloseRequest: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -120,7 +122,7 @@ private fun FrameWindowScope.TitleBar(
                     style = MaterialTheme.typography.titleSmall,
                 )
             }
-            TitleButton(onClick = { state.isMinimized = true }) { MinimizeGlyph() }
+            TitleButton(onClick = onMinimize) { MinimizeGlyph() }
             TitleButton(onClick = state::toggleMaximized) {
                 if (state.placement == WindowPlacement.Maximized) {
                     RestoreGlyph()

@@ -59,6 +59,8 @@ import zip.sadan.transcode.machine.RemoteOs
 import zip.sadan.transcode.preset.PresetBuilder
 import zip.sadan.transcode.store.MachineSettings
 import zip.sadan.transcode.store.OsOverride
+import zip.sadan.transcode.tray.TrayBackend
+import zip.sadan.transcode.tray.rememberTrayBackend
 
 @Composable
 fun SettingsScreen(
@@ -743,6 +745,31 @@ private fun ColumnScope.GeneralSection(model: AppModel) {
             Text("Remove replaced jobs")
             Text(
                 "Drops a job from the queue once its original is replaced",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    val trayBackend = rememberTrayBackend()
+    val noTray = trayBackend == TrayBackend.None
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Switch(
+            checked = settings.minimizeToTray,
+            // Off stays reachable, so a setting saved on another desktop can be cleared.
+            enabled = trayBackend != null && (!noTray || settings.minimizeToTray),
+            onCheckedChange = { c -> model.settings.update { it.copy(minimizeToTray = c) } },
+        )
+        Column {
+            Text("Minimize to tray")
+            Text(
+                if (noTray) {
+                    "No system tray found on this desktop"
+                } else {
+                    "Shows a tray icon; minimizing hides the window, and clicking the icon brings it back"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

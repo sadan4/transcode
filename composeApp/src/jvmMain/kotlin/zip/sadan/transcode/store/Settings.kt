@@ -23,6 +23,8 @@ data class Settings(
     val removeReplaced: Boolean = false,
     /** Order of the queue screen's groups; see [QueueGroup.normalize] for lists missing a group. */
     val queueOrder: List<QueueGroup> = QueueGroup.DEFAULT_ORDER,
+    /** Shows a tray icon; minimizing hides the window to it. */
+    val minimizeToTray: Boolean = false,
 ) {
     fun machineSettings(m: Machine): MachineSettings = machines.firstOrNull { it.machine == m } ?: MachineSettings(m)
 }

@@ -35,6 +35,8 @@ kotlin {
             implementation(libs.jbr.api)
             implementation(libs.kotlin.logging)
             implementation(libs.logback.classic)
+            implementation(libs.dbus.java.core)
+            implementation(libs.dbus.java.transportUnixsocket)
         }
         jvmTest.dependencies {
             implementation(libs.kotest.runnerJunit5)
