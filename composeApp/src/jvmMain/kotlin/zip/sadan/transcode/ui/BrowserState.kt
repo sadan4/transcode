@@ -256,21 +256,19 @@ class BrowserState(
         }
     }
 
+    /** Videos anywhere under [dir], following [showHidden]; throws when listing fails. */
+    suspend fun videosUnder(dir: String): List<FileEntry> {
+        val files = lister.listRecursive(dir, videoExtensions())
+        if (showHidden) return files
+        // Only segments below dir count, so recursing into a hidden dir the user opened still finds
+        // its files.
+        return files.filter { f -> PosixPath.relativize(dir, f.path).split('/').none(::isHidden) }
+    }
+
     suspend fun selectRecursive(dir: String) {
         busyState.value = true
         try {
-            val files = lister.listRecursive(dir, videoExtensions())
-            // Only segments below dir count, so recursing into a hidden dir the user opened still
-            // finds its files.
-            addToSelection(
-                if (showHidden) {
-                    files
-                } else {
-                    files.filter { f ->
-                        PosixPath.relativize(dir, f.path).split('/').none(::isHidden)
-                    }
-                },
-            )
+            addToSelection(videosUnder(dir))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {

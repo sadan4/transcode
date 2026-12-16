@@ -58,6 +58,36 @@ class AppModelSpec :
             m.close()
         }
 
+        test("inUsePaths lists sources of unfinished jobs on that machine only") {
+            val m = model()
+
+            fun job(
+                id: String,
+                machine: Machine,
+                state: JobState,
+            ) = Job(
+                id = id,
+                source = Location(machine, "/m/$id.mkv"),
+                worker = machine,
+                preset = Preset.DEFAULT,
+                output = Location(machine, "/m/.transcode/$id.mkv"),
+                state = state,
+                createdAt = 0,
+            )
+            m.jobStore.upsert(job("q", Machine.Local, JobState.Queued))
+            m.jobStore.upsert(job("r", Machine.Local, JobState.AwaitingReview))
+            m.jobStore.upsert(job("done", Machine.Local, JobState.Accepted))
+            m.jobStore.upsert(job("remote", Machine.Remote("nohost"), JobState.Encoding))
+            m.inUsePaths(Machine.Local) shouldBe setOf("/m/q.mkv", "/m/r.mkv")
+            m.close()
+        }
+
+        test("fixupUnavailable without capabilities says not connected") {
+            val m = model()
+            m.fixupUnavailable(Machine.Remote("nohost")) shouldBe "not connected"
+            m.close()
+        }
+
         test("local browser starts in user.home and is reused") {
             val m = model()
             val b = m.browser(Machine.Local)

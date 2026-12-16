@@ -3,6 +3,7 @@ package zip.sadan.transcode.machine
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotBeEmpty
 import zip.sadan.transcode.store.MachineSettings
 
@@ -122,6 +123,7 @@ class WindowsCommandsSpec :
                 caps.rsync shouldBe false
                 (caps.cpus!! > 0) shouldBe true
                 caps.encoders shouldContain "aac"
+                r.stdout shouldContain "MKVPROPEDIT="
             }
 
             test("the capability probe reports a missing ffmpeg") {

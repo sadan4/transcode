@@ -33,8 +33,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import zip.sadan.transcode.AppModel
 import zip.sadan.transcode.Preset
+import zip.sadan.transcode.fixup.FixupPlan
 import zip.sadan.transcode.fs.FileEntry
 import zip.sadan.transcode.machine.Machine
 import zip.sadan.transcode.machine.MachineStatus
@@ -97,6 +99,9 @@ fun App(
                 )
         }
 
+        var fixupRequest by remember { mutableStateOf<Pair<BrowserState, FileEntry>?>(null) }
+        val openFixup = { state: BrowserState, entry: FileEntry -> fixupRequest = state to entry }
+
         if (showSettings) {
             SettingsScreen(model, onClose = { showSettings = false })
             return@Surface
@@ -148,6 +153,7 @@ fun App(
                             statuses[selected.id],
                             openForm,
                             openRemoveAudio,
+                            openFixup,
                         )
                     }
                     if (showQueue) {
@@ -158,7 +164,53 @@ fun App(
             }
         }
         form?.let { TranscodeDialog(model, it, onDismiss = { form = null }) }
+        fixupRequest?.let { [state, entry] -> FixupHost(model, state, entry) { fixupRequest = null } }
     }
+}
+
+/** Lists what a size-metadata fixup of [entry] would touch, confirms, and starts it. */
+@Composable
+private fun FixupHost(
+    model: AppModel,
+    state: BrowserState,
+    entry: FileEntry,
+    onClose: () -> Unit,
+) {
+    var plan by remember(entry) { mutableStateOf<FixupPlan?>(null) }
+    var listingError by remember(entry) { mutableStateOf<String?>(null) }
+    LaunchedEffect(entry) {
+        try {
+            val files = if (entry.isDir) state.videosUnder(entry.path) else listOf(entry)
+            plan = FixupPlan.of(files, model.inUsePaths(state.machine))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            listingError = "Cannot list ${entry.name}: ${e.message ?: e}"
+        }
+    }
+    val statuses by model.machineService.status.collectAsState()
+    val running =
+        model.fixups
+            .collectAsState()
+            .value[state.machine.id]
+            ?.progress
+            ?.collectAsState()
+            ?.value
+            ?.finished == false
+    val unavailable =
+        statuses.let { model.fixupUnavailable(state.machine) }
+            ?: "a fixup is already running".takeIf { running }
+    FixupDialog(
+        state.machine.label(),
+        plan,
+        listingError,
+        unavailable,
+        onFix = {
+            plan?.let { p -> model.startFixup(state.machine, p.toFix) { state.refresh() } }
+            onClose()
+        },
+        onDismiss = onClose,
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -202,7 +254,9 @@ private fun MachineTab(
     status: MachineStatus?,
     onTranscode: (BrowserState) -> Unit,
     onRemoveAudio: (BrowserState, FileEntry, ProbeResult, List<Int>) -> Unit,
+    onFixMetadata: (BrowserState, FileEntry) -> Unit,
 ) {
+    val fixups by model.fixups.collectAsState()
     when {
         machine == Machine.Local -> {
             BrowserScreen(
@@ -210,6 +264,9 @@ private fun MachineTab(
                 model.ffprobe,
                 onTranscode = onTranscode,
                 onRemoveAudio = onRemoveAudio,
+                onFixMetadata = onFixMetadata,
+                fixup = fixups[machine.id],
+                onDismissFixup = { model.dismissFixup(machine) },
             )
         }
 
@@ -219,6 +276,9 @@ private fun MachineTab(
                 model.ffprobe,
                 onTranscode = onTranscode,
                 onRemoveAudio = onRemoveAudio,
+                onFixMetadata = onFixMetadata,
+                fixup = fixups[machine.id],
+                onDismissFixup = { model.dismissFixup(machine) },
             )
         }
 

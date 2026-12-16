@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import zip.sadan.transcode.fixup.StatsFixup
 import zip.sadan.transcode.fs.FileEntry
 import zip.sadan.transcode.machine.Location
 import zip.sadan.transcode.probe.Ffprobe
@@ -65,6 +66,11 @@ fun BrowserScreen(
     onTranscode: (BrowserState) -> Unit = {},
     /** Gets the audio tracks (`a:N`) the user picked to drop from the probed file. */
     onRemoveAudio: (BrowserState, FileEntry, ProbeResult, List<Int>) -> Unit = { _, _, _, _ -> },
+    /** A file, or a folder to fix recursively, picked from the context menu. */
+    onFixMetadata: (BrowserState, FileEntry) -> Unit = { _, _ -> },
+    /** This machine's size-metadata fixup, running or finished. */
+    fixup: StatsFixup? = null,
+    onDismissFixup: () -> Unit = {},
 ) {
     val focused by state.focused.collectAsState()
     var probe by remember(state) { mutableStateOf<ProbeState>(ProbeState.Idle) }
@@ -85,6 +91,7 @@ fun BrowserScreen(
 
     val transcode by rememberUpdatedState(onTranscode)
     val removeAudio by rememberUpdatedState(onRemoveAudio)
+    val fixMetadata by rememberUpdatedState(onFixMetadata)
     val onRemove: ((List<Int>) -> Unit)? =
         (probe as? ProbeState.Loaded)?.let { loaded ->
             { picked -> removeAudio(state, loaded.entry, loaded.result, picked) }
@@ -96,7 +103,7 @@ fun BrowserScreen(
             movableContentOf { m: Modifier ->
                 Column(m) {
                     PathBar(state)
-                    FileList(state, Modifier.weight(1f))
+                    FileList(state, { fixMetadata(state, it) }, Modifier.weight(1f))
                     HorizontalDivider()
                     BottomBar(state) { transcode(it) }
                 }
@@ -108,7 +115,10 @@ fun BrowserScreen(
         if (maxWidth >= SideBySideMinWidth) {
             val infoWidth = (maxWidth * 0.38f).coerceAtMost(380.dp)
             Row(Modifier.fillMaxSize()) {
-                browser(Modifier.weight(1f).fillMaxHeight())
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    browser(Modifier.weight(1f))
+                    fixup?.let { FixupBar(it, onDismissFixup, Modifier.fillMaxWidth()) }
+                }
                 VerticalDivider()
                 InfoPanel(probe, Modifier.width(infoWidth).fillMaxHeight(), onRemove)
             }
@@ -119,6 +129,7 @@ fun BrowserScreen(
             val showInfo = probe != ProbeState.Idle && infoHeight >= InfoMinHeight
             Column(Modifier.fillMaxSize()) {
                 browser(Modifier.weight(1f).fillMaxWidth())
+                fixup?.let { FixupBar(it, onDismissFixup, Modifier.fillMaxWidth()) }
                 if (showInfo) {
                     HorizontalDivider()
                     InfoPanel(probe, Modifier.height(infoHeight).fillMaxWidth(), onRemove)
@@ -194,6 +205,7 @@ private fun LabeledCheckbox(
 @Composable
 private fun FileList(
     state: BrowserState,
+    onFixMetadata: (FileEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val entries by state.entries.collectAsState()
@@ -271,19 +283,20 @@ private fun FileList(
                                         ),
                                 )
                             }
-                        if (e.isDir) {
-                            ContextMenuArea(
-                                items = {
+                        ContextMenuArea(
+                            items = {
+                                if (e.isDir) {
                                     listOf(
                                         ContextMenuItem("Select all videos recursively") {
                                             scope.launch { state.selectRecursive(e.path) }
                                         },
+                                        ContextMenuItem("Fix size metadata recursively") { onFixMetadata(e) },
                                     )
-                                },
-                            ) {
-                                row()
-                            }
-                        } else {
+                                } else {
+                                    listOf(ContextMenuItem("Fix size metadata") { onFixMetadata(e) })
+                                }
+                            },
+                        ) {
                             row()
                         }
                     }

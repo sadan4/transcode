@@ -3,7 +3,12 @@ package zip.sadan.transcode
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import zip.sadan.transcode.fixup.StatsFixup
+import zip.sadan.transcode.fs.FileEntry
 import zip.sadan.transcode.fs.FileLister
 import zip.sadan.transcode.fs.LocalFileLister
 import zip.sadan.transcode.fs.RemoteFileLister
@@ -196,6 +201,64 @@ class AppModel(
                 (found - paths.toSet()).joinToString("") { "\n  NOT ASKED FOR: $it" }
         }
         return found
+    }
+
+    /**
+     * Sources of [machine]'s unfinished jobs: a size-metadata fixup must not edit a file a job is
+     * still reading.
+     */
+    fun inUsePaths(machine: Machine): Set<String> =
+        jobStore.jobs.value
+            .filter { !it.state.terminal && it.source.machine == machine }
+            .map { it.source.path }
+            .toSet()
+
+    /** Why a size-metadata fixup can't run on [machine] now; null when it can. */
+    fun fixupUnavailable(machine: Machine): String? =
+        when (val s = machineService.status.value[machine.id]) {
+            is MachineStatus.Online -> "mkvpropedit not found".takeUnless { s.caps.mkvpropedit }
+            MachineStatus.Connecting -> "connecting"
+            is MachineStatus.Offline -> "offline"
+            else -> "not connected"
+        }
+
+    private val fixupState = MutableStateFlow<Map<String, StatsFixup>>(emptyMap())
+
+    /** The latest size-metadata fixup per machine id, running or finished until dismissed. */
+    val fixups: StateFlow<Map<String, StatsFixup>> = fixupState
+
+    /**
+     * Runs a size-metadata fixup of [files] on [machine] on the model's scope, so it outlives the
+     * browser; [onDone] runs once it finishes. Ignored while one is running there.
+     */
+    fun startFixup(
+        machine: Machine,
+        files: List<FileEntry>,
+        onDone: () -> Unit,
+    ) {
+        val fixup = StatsFixup(registry.runner(machine), registry.commands(machine)) { inUsePaths(machine) }
+        var started = false
+        fixupState.update { m ->
+            if (m[machine.id]?.progress?.value?.finished == false) {
+                m
+            } else {
+                started = true
+                m + (machine.id to fixup)
+            }
+        }
+        if (!started) return
+        scope.launch {
+            try {
+                fixup.run(files)
+            } finally {
+                onDone()
+            }
+        }
+    }
+
+    /** Forgets [machine]'s finished fixup. */
+    fun dismissFixup(machine: Machine) {
+        fixupState.update { m -> if (m[machine.id]?.progress?.value?.finished == true) m - machine.id else m }
     }
 
     private val browsers = ConcurrentHashMap<String, BrowserState>()

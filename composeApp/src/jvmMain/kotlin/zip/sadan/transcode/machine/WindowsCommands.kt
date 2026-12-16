@@ -248,7 +248,7 @@ object WindowsCommands : RemoteCommands {
             $$"$ff = $${lit(settings.ffmpeg)}",
             $$"$f = Has $ff",
             $$"$h = $HOME -replace '\\\\', '/'",
-            $$"Out-Raw \"HOME=$h`nOS=windows`nFFMPEG=$f`nFFPROBE=$(Has $${lit(settings.ffprobe)})`n\"",
+            $$"Out-Raw \"HOME=$h`nOS=windows`nFFMPEG=$f`nFFPROBE=$(Has $${lit(settings.ffprobe)})`nMKVPROPEDIT=$(Has 'mkvpropedit')`n\"",
             "Out-Raw \"RSYNC=0`nGNUFIND=0`nCPUS=$([Environment]::ProcessorCount)`nENCODERS`n\"",
             $$"if ($f -eq 1) { $null = Invoke-Raw $ff '-hide_banner -encoders' }",
         )

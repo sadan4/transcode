@@ -335,6 +335,15 @@ class BrowserStateSpec :
                 listOf("extras", "a.mkv", "b.txt", "c.MP4")
         }
 
+        test("videosUnder lists videos recursively, honouring showHidden, without selecting") {
+            val s = state()
+            s.videosUnder("/m/extras").map { it.path } shouldBe listOf("/m/extras/x.mkv")
+            s.showHidden = true
+            s.videosUnder("/m/extras").map { it.path } shouldBe
+                listOf("/m/extras/.w.mkv", "/m/extras/x.mkv")
+            s.selected.value shouldBe emptySet()
+        }
+
         test("selectAllVideos and selectRecursive skip hidden files and dirs unless showHidden") {
             val s = state()
             s.selectAllVideos()

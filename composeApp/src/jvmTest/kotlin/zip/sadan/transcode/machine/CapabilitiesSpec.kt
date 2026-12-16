@@ -61,6 +61,17 @@ class CapabilitiesSpec :
             caps.resolve(".cache\\t") shouldBe "C:/Users/u/.cache/t"
         }
 
+        test("parse reads MKVPROPEDIT, false when 0 or missing") {
+            Capabilities.parse("HOME=/h\nMKVPROPEDIT=1\nENCODERS\n").mkvpropedit shouldBe true
+            Capabilities.parse("HOME=/h\nMKVPROPEDIT=0\nENCODERS\n").mkvpropedit shouldBe false
+            Capabilities.parse(output).mkvpropedit shouldBe false
+        }
+
+        test("the POSIX probe reports mkvpropedit, which is not a required tool") {
+            Capabilities.script(MachineSettings(Machine.Local)) shouldContain "MKVPROPEDIT="
+            Capabilities.parse("HOME=/h\nMKVPROPEDIT=0\nENCODERS\n").missingTools shouldBe emptyList()
+        }
+
         test("the POSIX probe reports uname") {
             Capabilities.script(MachineSettings(Machine.Remote("x"))) shouldContain "UNAME="
         }

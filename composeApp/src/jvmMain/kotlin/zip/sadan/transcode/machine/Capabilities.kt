@@ -21,6 +21,8 @@ data class Capabilities(
     val os: RemoteOs = RemoteOs.Posix,
     /** `uname -s` from the POSIX probe; null from the Windows one. */
     val uname: String? = null,
+    /** mkvtoolnix's mkvpropedit is on `PATH`; only the size-metadata fixup needs it. */
+    val mkvpropedit: Boolean = false,
 ) {
     /**
      * Absolute paths stay; `~` / `~/x` expand to [home]; anything else is relative to [home]. On
@@ -110,6 +112,9 @@ data class Capabilities(
                 )
                 add("if find / -maxdepth 0 -printf x >/dev/null 2>&1; then gf=1; else gf=0; fi")
                 add($$"echo \"GNUFIND=$gf\"")
+                add(
+                    "if command -v mkvpropedit >/dev/null 2>&1; then echo MKVPROPEDIT=1; else echo MKVPROPEDIT=0; fi",
+                )
                 tools.forEach { add(probe(it)) }
                 if (!local) {
                     add($$"if [ \"$gf\" = 1 ]; then $${probe("awk")}; else $${probe("du")}; fi")
@@ -147,6 +152,7 @@ data class Capabilities(
                 cpus = kv["CPUS"]?.trim()?.toIntOrNull()?.takeIf { it > 0 },
                 os = if (kv["OS"]?.trim() == "windows") RemoteOs.Windows else RemoteOs.Posix,
                 uname = kv["UNAME"]?.trim()?.takeIf { it.isNotEmpty() },
+                mkvpropedit = kv["MKVPROPEDIT"]?.trim() == "1",
                 tools =
                     kv
                         .filterKeys { it.startsWith(TOOL) }
