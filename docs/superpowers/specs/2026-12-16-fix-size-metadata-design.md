@@ -35,18 +35,21 @@ User chose 1.
   `MKVPROPEDIT=1|0`; `Capabilities.mkvpropedit: Boolean`. Called from `PATH` as `mkvpropedit`
   (no settings field — builder's call; add one later if a worker needs a custom path).
 - **Menu**: files get a context menu (they have none today); folders get the new item below
-  "Select all videos recursively". Disabled (or absent) when the browsed machine is not online
-  or lacks mkvpropedit, with the reason visible.
+  "Select all videos recursively". When the browsed machine is not online or lacks
+  mkvpropedit, the confirm dialog shows the reason and its Fix button is disabled (Compose
+  desktop context-menu items have no disabled state).
 - **Confirm dialog**: "Fix size metadata in N .mkv files? They are edited in place." Lists
   skipped non-mkv count. Folder case lists recursively first (busy indicator while listing).
 - **Running**: sequential, on the browsed machine, via `RemoteCommands.exec`. mkvpropedit exit 0
   and 1 (warnings) count as success, anything else is a failure with its stderr.
 - **Files in use**: an `.mkv` that is the input of an unfinished job is skipped (editing it while
   it is copied or encoded would corrupt that read) and reported as skipped.
-- **Progress**: bottom-bar line "Fixing metadata 12/40…", cancellable. When done: summary
+- **Progress**: bottom-bar line "Fixing metadata 12/40…", cancellable. Cancel takes effect
+  between files; the file being edited finishes (killing mkvpropedit mid-write risks it). When done: summary
   ("Fixed 38, 2 failed") with failures (name + reason) viewable.
-- **Refresh**: the browser reloads the listing (sizes/mtimes changed) and the info panel
-  re-probes the focused file. The ffprobe cache keys on size + mtime, so edited files re-probe.
+- **Refresh**: the browser reloads the listing (sizes/mtimes changed); reloading clears focus,
+  and a file re-probes when focused again. The ffprobe cache keys on size + mtime, so edited
+  files are probed fresh.
 
 ## Left to the builder
 
