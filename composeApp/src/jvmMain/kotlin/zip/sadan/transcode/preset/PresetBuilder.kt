@@ -71,6 +71,7 @@ data class PresetBuilder(
                         ?.let { addAll(listOf("-svtav1-params", "film-grain=$it")) }
                 }
                 maxHeight?.let { addAll(listOf("-vf", "scale=-2:'min($it,ih)'")) }
+                addAll(clearStatistics("s:v"))
             }
 
             if (audioPerFile) {
@@ -83,6 +84,7 @@ data class PresetBuilder(
                     audioBitrateK?.let { addAll(listOf("-b:a:$i", "${it}k")) }
                     if (stereoDownmix) addAll(listOf("-ac:a:$i", "2"))
                     audio.layoutFilter?.let { addAll(listOf("-filter:a:$i", it)) }
+                    addAll(clearStatistics("s:a:$i"))
                 }
             } else {
                 addAll(listOf("-c:a", audio.encoder))
@@ -90,12 +92,34 @@ data class PresetBuilder(
                     audioBitrateK?.let { addAll(listOf("-b:a", "${it}k")) }
                     if (stereoDownmix) addAll(listOf("-ac", "2"))
                     audio.layoutFilter?.let { addAll(listOf("-filter:a", it)) }
+                    addAll(clearStatistics("s:a"))
                 }
             }
 
             if (subtitles == SubtitleMode.COPY) addAll(listOf("-c:s", "copy")) else add("-sn")
             addAll(extraArgs)
         }
+
+    companion object {
+        /**
+         * mkvmerge's per-track statistics tags, with and without the `-eng` suffix ffprobe adds
+         * for their language. ffmpeg copies them to re-encoded streams unchanged, so the output
+         * would claim the source's byte count and bitrate. The plain `DURATION` is left alone:
+         * ffmpeg's Matroska muxer writes a fresh one.
+         */
+        private val STATISTICS_TAGS =
+            listOf(
+                "BPS",
+                "NUMBER_OF_BYTES",
+                "NUMBER_OF_FRAMES",
+                "_STATISTICS_TAGS",
+                "_STATISTICS_WRITING_APP",
+                "_STATISTICS_WRITING_DATE_UTC",
+            ).flatMap { listOf(it, "$it-eng") } + "DURATION-eng"
+
+        /** Removes [STATISTICS_TAGS] from the output streams matching [specifier] (`s:v`, `s:a:1`). */
+        fun clearStatistics(specifier: String): List<String> = STATISTICS_TAGS.flatMap { listOf("-metadata:$specifier", "$it=") }
+    }
 
     /** Problems by field; empty when [toArgs] is safe to use. */
     fun validate(): Map<Field, String> =

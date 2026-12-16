@@ -12,6 +12,7 @@ private const val OPUS_LAYOUTS = "aformat=channel_layouts=mono|stereo|3.0|quad|5
 class PresetBuilderSpec :
     FunSpec({
         val maps = listOf("-map", "0:V", "-map", "0:a?", "-map", "0:s?", "-map", "0:t?")
+        val clearVideoStats = PresetBuilder.clearStatistics("s:v")
 
         test("default builder is SVT-AV1 10-bit, copying audio and subtitles") {
             PresetBuilder().toArgs() shouldBe
@@ -25,6 +26,8 @@ class PresetBuilderSpec :
                     "6",
                     "-pix_fmt",
                     "yuv420p10le",
+                ) + clearVideoStats +
+                listOf(
                     "-c:a",
                     "copy",
                     "-c:s",
@@ -49,6 +52,8 @@ class PresetBuilderSpec :
                     "yuv420p",
                     "-vf",
                     "scale=-2:'min(1080,ih)'",
+                ) + clearVideoStats +
+                listOf(
                     "-c:a",
                     "copy",
                     "-c:s",
@@ -66,6 +71,8 @@ class PresetBuilderSpec :
                     "20",
                     "-preset",
                     "slow",
+                ) + clearVideoStats +
+                listOf(
                     "-c:a",
                     "copy",
                     "-c:s",
@@ -87,6 +94,8 @@ class PresetBuilderSpec :
                     "good",
                     "-cpu-used",
                     "2",
+                ) + clearVideoStats +
+                listOf(
                     "-c:a",
                     "copy",
                     "-c:s",
@@ -108,7 +117,8 @@ class PresetBuilderSpec :
         test("null quality and speed leave encoder defaults") {
             PresetBuilder(quality = null, speed = null, bitDepth = BitDepth.SOURCE)
                 .toArgs() shouldBe
-                maps + listOf("-c:v", "libsvtav1", "-c:a", "copy", "-c:s", "copy")
+                maps + listOf("-c:v", "libsvtav1") + clearVideoStats +
+                listOf("-c:a", "copy", "-c:s", "copy")
         }
 
         test("film grain on SVT") {
@@ -137,6 +147,8 @@ class PresetBuilderSpec :
                     "6",
                     "-pix_fmt",
                     "yuv420p10le",
+                ) + clearVideoStats +
+                listOf(
                     "-c:a",
                     "libopus",
                     "-b:a",
@@ -145,6 +157,8 @@ class PresetBuilderSpec :
                     "2",
                     "-filter:a",
                     OPUS_LAYOUTS,
+                ) + PresetBuilder.clearStatistics("s:a") +
+                listOf(
                     "-sn",
                     "-metadata",
                     "title=",
@@ -213,6 +227,8 @@ class PresetBuilderSpec :
                     "2",
                     "-filter:a:1",
                     OPUS_LAYOUTS,
+                ) + PresetBuilder.clearStatistics("s:a:1") +
+                listOf(
                     "-c:a:2",
                     "libopus",
                     "-b:a:2",
@@ -221,6 +237,8 @@ class PresetBuilderSpec :
                     "2",
                     "-filter:a:2",
                     OPUS_LAYOUTS,
+                ) + PresetBuilder.clearStatistics("s:a:2") +
+                listOf(
                     "-c:s",
                     "copy",
                 )
@@ -240,6 +258,18 @@ class PresetBuilderSpec :
 
         test("non-Opus audio encodes keep the source channel layout") {
             PresetBuilder(audio = AudioCodec.AAC).toArgs().contains("-filter:a") shouldBe false
+        }
+
+        test("statistics tags are cleared in both mkvmerge spellings, keeping the muxer's DURATION") {
+            val keys =
+                PresetBuilder.clearStatistics("s:v").chunked(2).map { (flag, kv) ->
+                    flag shouldBe "-metadata:s:v"
+                    kv
+                }
+            keys
+                .containsAll(listOf("NUMBER_OF_BYTES=", "NUMBER_OF_BYTES-eng=", "BPS=", "BPS-eng="))
+                .shouldBe(true)
+            keys.contains("DURATION=") shouldBe false
         }
 
         test("PCM matches every pcm_ variant") {
